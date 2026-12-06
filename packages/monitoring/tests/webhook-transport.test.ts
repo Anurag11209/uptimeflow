@@ -51,7 +51,14 @@ interface Row {
   organizationId: string;
 }
 
-function harness(rows: Record<string, Row>) {
+interface StubResponse {
+  status?: number;
+  /** Simulates the receiver's `x-message-id` response header. */
+  messageId?: string | null;
+  body?: string;
+}
+
+function harness(rows: Record<string, Row>, response: StubResponse = {}) {
   const calls: Captured[] = [];
   const prisma = {
     webhookIntegration: {
@@ -75,7 +82,17 @@ function harness(rows: Record<string, Row>) {
       headers: init.headers as Record<string, string>,
       body: init.body as string,
     });
-    return { ok: true, status: 204, text: async () => "" };
+    const status = response.status ?? 204;
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      text: async () => response.body ?? "",
+      // Mirrors a WHATWG Headers lookup: case-insensitive, null when absent.
+      headers: {
+        get: (name: string) =>
+          name.toLowerCase() === "x-message-id" ? (response.messageId ?? null) : null,
+      },
+    };
   }) as never;
 
   return { prisma, calls, fetchImpl };
@@ -101,7 +118,7 @@ describe("resolving an integration-backed webhook channel", () => {
     expect(calls[0]!.url).toBe(integration.endpoint);
   });
 
-  it("signs the exact bytes sent, verifiably with the integration secret", async () => {
+  it("signs the exact bytes sent when a secret is configured", async () => {
     const { prisma, calls, fetchImpl } = harness({ [INTEGRATION_ID]: integration });
     await webhookAlertTransport({ prisma, webUrl: "https://app.test", fetchImpl })(
       channel({ integrationId: INTEGRATION_ID }),
@@ -120,18 +137,52 @@ describe("resolving an integration-backed webhook channel", () => {
     );
   });
 
-  it("sends the same event contract as the Integrations path", async () => {
+  it("sends exactly the event envelope the Integrations path sends", async () => {
     const { prisma, calls, fetchImpl } = harness({ [INTEGRATION_ID]: integration });
     await webhookAlertTransport({ prisma, webUrl: "https://app.test", fetchImpl })(
       channel({ integrationId: INTEGRATION_ID }),
       payload,
     );
 
-    const sent = JSON.parse(calls[0]!.body) as Record<string, unknown>;
-    expect(sent).toMatchObject({ event: "incident.opened" });
-    expect(JSON.stringify(sent)).toContain("Acme API");
-    // Deep link must match the Next.js route.
-    expect(JSON.stringify(sent)).toContain("https://app.test/dashboard/incidents/inc_1");
+    // Full envelope, not a substring match: this shape is the public contract
+    // customer receivers parse, so a field moving or vanishing must fail here.
+    expect(JSON.parse(calls[0]!.body)).toEqual({
+      event: "incident.opened",
+      timestamp: "2026-12-07T10:00:00.000Z",
+      data: {
+        title: "Acme API is down",
+        summary: "connect ECONNREFUSED",
+        monitorName: "Acme API",
+        status: "DOWN",
+        severity: "MAJOR",
+        // Deep link must match the Next.js route.
+        url: "https://app.test/dashboard/incidents/inc_1",
+      },
+    });
+  });
+
+  it("maps a recovery envelope to RESOLVED", async () => {
+    const { prisma, calls, fetchImpl } = harness({ [INTEGRATION_ID]: integration });
+    await webhookAlertTransport({ prisma, webUrl: "https://app.test", fetchImpl })(
+      channel({ integrationId: INTEGRATION_ID }),
+      { ...payload, kind: "resolved" },
+    );
+    expect(JSON.parse(calls[0]!.body)).toMatchObject({
+      event: "incident.resolved",
+      data: { status: "RESOLVED" },
+    });
+  });
+
+  it("captures the receiver's x-message-id on this path too", async () => {
+    const { prisma, fetchImpl } = harness(
+      { [INTEGRATION_ID]: integration },
+      { messageId: "rcv-int-1" },
+    );
+    const result = await webhookAlertTransport({ prisma, webUrl: "https://app.test", fetchImpl })(
+      channel({ integrationId: INTEGRATION_ID }),
+      payload,
+    );
+    expect(result).toEqual({ providerMessageId: "rcv-int-1" });
   });
 
   it("maps a recovery to incident.resolved", async () => {
@@ -186,25 +237,108 @@ describe("tenant isolation", () => {
   });
 });
 
-describe("legacy inline-url channels keep working", () => {
-  it("delivers to a raw url stored on the channel", async () => {
-    // These were the only WEBHOOK channels that could deliver before this
-    // change, so they must not regress.
-    const { prisma, calls, fetchImpl } = harness({});
-    await webhookAlertTransport({ prisma, webUrl: "https://app.test", fetchImpl })(
-      channel({ url: "https://legacy.acme.test/hook" }),
+const LEGACY_URL = "https://legacy.acme.test/hook";
+
+/**
+ * Regression cover for the pre-integration wire format.
+ *
+ * These channels were the only WEBHOOK channels that ever delivered, so their
+ * receivers are the only ones that exist. The body must stay byte-identical to
+ * what `main` sent and must stay unsigned — an earlier revision of this PR
+ * switched them to the signed envelope, which would have broken every one of
+ * them.
+ */
+describe("legacy inline-url channels keep main's exact wire format", () => {
+  it("sends the exact outage payload, unsigned, and returns the receiver's id", async () => {
+    const { prisma, calls, fetchImpl } = harness({}, { messageId: "rcv-outage-1" });
+
+    const result = await webhookAlertTransport({ prisma, webUrl: "https://app.test", fetchImpl })(
+      channel({ url: LEGACY_URL }),
       payload,
     );
-    expect(calls[0]!.url).toBe("https://legacy.acme.test/hook");
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(LEGACY_URL);
+
+    // Exact bytes: the raw AlertPayload. Not wrapped, not re-keyed, not
+    // reordered — `main` sent JSON.stringify(payload) and so do we.
+    expect(calls[0]!.body).toBe(JSON.stringify(payload));
+    expect(JSON.parse(calls[0]!.body)).toEqual({
+      kind: "opened",
+      incidentId: "inc_1",
+      monitorName: "Acme API",
+      title: "Acme API is down",
+      severity: "MAJOR",
+      summary: "connect ECONNREFUSED",
+      occurredAt: "2026-12-07T10:00:00.000Z",
+    });
+    // No envelope keys leaked in from the integration contract.
+    expect(JSON.parse(calls[0]!.body)).not.toHaveProperty("data");
+    expect(JSON.parse(calls[0]!.body)).not.toHaveProperty("event");
+
+    // Unsigned: these channels carry no secret, and their receivers do not
+    // expect these headers.
+    expect(calls[0]!.headers["X-UptimeFlow-Signature"]).toBeUndefined();
+    expect(calls[0]!.headers["X-UptimeFlow-Event"]).toBeUndefined();
+    expect(calls[0]!.headers["X-UptimeFlow-Timestamp"]).toBeUndefined();
+
+    expect(result).toEqual({ providerMessageId: "rcv-outage-1" });
+  });
+
+  it("sends the exact recovery payload, unsigned, and returns the receiver's id", async () => {
+    const recovery = { ...payload, kind: "resolved" as const };
+    const { prisma, calls, fetchImpl } = harness({}, { messageId: "rcv-recovery-1" });
+
+    const result = await webhookAlertTransport({ prisma, webUrl: "https://app.test", fetchImpl })(
+      channel({ url: LEGACY_URL }),
+      recovery,
+    );
+
+    expect(calls[0]!.body).toBe(JSON.stringify(recovery));
+    expect(JSON.parse(calls[0]!.body)).toEqual({
+      kind: "resolved",
+      incidentId: "inc_1",
+      monitorName: "Acme API",
+      title: "Acme API is down",
+      severity: "MAJOR",
+      summary: "connect ECONNREFUSED",
+      occurredAt: "2026-12-07T10:00:00.000Z",
+    });
+    // `kind` is the only thing that distinguishes the two for this contract —
+    // the receiver reads it, so it must be present and must not be translated
+    // into the envelope's event name.
+    expect(calls[0]!.headers["X-UptimeFlow-Event"]).toBeUndefined();
+
+    expect(result).toEqual({ providerMessageId: "rcv-recovery-1" });
+  });
+
+  it("returns null when the receiver sends no x-message-id", async () => {
+    const { prisma, fetchImpl } = harness({});
+    const result = await webhookAlertTransport({ prisma, webUrl: "https://app.test", fetchImpl })(
+      channel({ url: LEGACY_URL }),
+      payload,
+    );
+    expect(result).toEqual({ providerMessageId: null });
+  });
+
+  it("ignores an empty x-message-id rather than storing a blank id", async () => {
+    const { prisma, fetchImpl } = harness({}, { messageId: "" });
+    const result = await webhookAlertTransport({ prisma, webUrl: "https://app.test", fetchImpl })(
+      channel({ url: LEGACY_URL }),
+      payload,
+    );
+    expect(result).toEqual({ providerMessageId: null });
   });
 
   it("prefers an inline url over an integration id when both are present", async () => {
     const { prisma, calls, fetchImpl } = harness({ [INTEGRATION_ID]: integration });
     await webhookAlertTransport({ prisma, webUrl: "https://app.test", fetchImpl })(
-      channel({ url: "https://legacy.acme.test/hook", integrationId: INTEGRATION_ID }),
+      channel({ url: LEGACY_URL, integrationId: INTEGRATION_ID }),
       payload,
     );
-    expect(calls[0]!.url).toBe("https://legacy.acme.test/hook");
+    expect(calls[0]!.url).toBe(LEGACY_URL);
+    // …and with it the legacy body shape.
+    expect(calls[0]!.body).toBe(JSON.stringify(payload));
   });
 });
 

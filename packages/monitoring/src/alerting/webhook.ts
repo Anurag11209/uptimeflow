@@ -15,10 +15,25 @@ import { resolveIntegration, toAlertEvent, type IntegrationFinder } from "./inte
  * WEBHOOK had no test path either, the only way to discover this was a real
  * outage.
  *
- * Now resolved the same way SLACK and DISCORD are, through `resolveIntegration`
- * so the lookup is tenant-scoped, and delivered through the same signing
- * `WebhookNotifier` that backs the org-level Integrations path. One payload
- * contract and one signature scheme for both ways a webhook can be wired up.
+ * Dashboard-created channels are now resolved the same way SLACK and DISCORD
+ * are, through `resolveIntegration` so the lookup is tenant-scoped, and
+ * delivered through the signing `WebhookNotifier` that backs the org-level
+ * Integrations path.
+ *
+ * Two wire formats, deliberately:
+ *
+ *  - `{ integrationId }` (the dashboard) gets the signed event envelope, so an
+ *    incident looks identical whether it arrived via an alert channel or an
+ *    org integration, and the receiver can verify the HMAC.
+ *  - `{ url }` (legacy, API-created) keeps the byte-for-byte body this
+ *    transport sent before: `JSON.stringify(payload)`, no signature headers.
+ *    Those channels were the only WEBHOOK channels that ever delivered, their
+ *    receivers were built against that shape, and they carry no secret to sign
+ *    with. Unifying the format would have broken working receivers to tidy up
+ *    a contract — the wrong trade.
+ *
+ * Both go through `postRaw`, so URL validation, connect-time IP pinning, the
+ * no-redirect rule and the timeout are shared rather than reimplemented.
  */
 
 // Local copy rather than an import: `slack.ts` owns the canonical one but does
@@ -77,23 +92,29 @@ export function parseWebhookChannelConfig(config: unknown): WebhookChannelConfig
 }
 
 /**
- * Resolve a channel config to the endpoint to POST to and the secret to sign
- * with. Integration lookups are always scoped by `organizationId`: the id
- * arrives from tenant-supplied config, so an unscoped read would let one org
- * deliver through another org's endpoint.
+ * Where to POST, and which wire format to use.
+ *
+ * The discriminant is carried through rather than collapsed to an endpoint,
+ * because the two kinds send different bodies — flattening them is how the
+ * legacy contract would get broken by accident later.
+ */
+export type WebhookTarget =
+  | { kind: "inline"; endpoint: string }
+  | { kind: "integration"; endpoint: string; secret: string };
+
+/**
+ * Resolve a channel config to its delivery target. Integration lookups are
+ * always scoped by `organizationId`: the id arrives from tenant-supplied
+ * config, so an unscoped read would let one org deliver through another org's
+ * endpoint.
  */
 export async function resolveWebhookTarget(
   prisma: PrismaClient,
   organizationId: string,
   config: unknown,
-): Promise<{ endpoint: string; secret: string }> {
+): Promise<WebhookTarget> {
   const parsed = parseWebhookChannelConfig(config);
-
-  // An inline endpoint carries no secret, so the signature is computed over an
-  // empty key and cannot be meaningfully verified. Same as the Integrations
-  // path does for an integration saved without one — flagged here rather than
-  // silently varying the contract.
-  if (parsed.kind === "inline") return { endpoint: parsed.url, secret: "" };
+  if (parsed.kind === "inline") return { kind: "inline", endpoint: parsed.url };
 
   const row = await resolveIntegration<WebhookRow>(
     prisma.webhookIntegration as unknown as IntegrationFinder<WebhookRow>,
@@ -102,26 +123,35 @@ export async function resolveWebhookTarget(
     SELECT,
     "webhook",
   );
-  return { endpoint: row.endpoint, secret: row.secret ?? "" };
+  // An integration saved without a secret signs over an empty key, which the
+  // receiver cannot meaningfully verify. Mirrors the Integrations path rather
+  // than silently varying the contract.
+  return { kind: "integration", endpoint: row.endpoint, secret: row.secret ?? "" };
 }
 
 export function webhookAlertTransport(deps: WebhookAlertTransportDeps): AlertTransport {
   const webUrl = deps.webUrl.replace(/\/$/, "");
 
+  const httpOptions = { fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs };
+
   return async (channel, payload) => {
-    const { endpoint, secret } = await resolveWebhookTarget(
+    const target = await resolveWebhookTarget(
       deps.prisma,
       channel.organizationId,
       channel.config,
     );
 
-    // postRaw validates the URL and pins the resolved IP at connect time, so
-    // the SSRF guard the old hand-rolled request applied is preserved — and the
-    // DNS-rebinding fix lives there rather than being duplicated here.
-    const result = await WebhookNotifier.send(endpoint, secret, toAlertEvent(payload, webUrl), {
-      fetchImpl: deps.fetchImpl,
-      timeoutMs: deps.timeoutMs,
-    });
+    const result =
+      target.kind === "inline"
+        ? // Byte-for-byte what this transport sent before the integration path
+          // existed: the raw AlertPayload, no signature headers.
+          await WebhookNotifier.sendRaw(target.endpoint, JSON.stringify(payload), httpOptions)
+        : await WebhookNotifier.send(
+            target.endpoint,
+            target.secret,
+            toAlertEvent(payload, webUrl),
+            httpOptions,
+          );
 
     if (!result.ok) {
       const detail = result.error ?? "unknown error";
@@ -135,7 +165,8 @@ export function webhookAlertTransport(deps: WebhookAlertTransportDeps): AlertTra
           : `Webhook endpoint responded ${result.status}: ${detail}`,
       );
     }
-    // Customer endpoints return no message id we can rely on.
-    return { providerMessageId: null };
+    // Receivers that send x-message-id get it recorded on the delivery row, so
+    // an operator can correlate our record with theirs. Most send nothing.
+    return { providerMessageId: result.messageId ?? null };
   };
 }

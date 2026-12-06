@@ -30,4 +30,22 @@ export const WebhookNotifier = {
     };
     return postRaw(endpoint, body, { headers, fetchImpl: options.fetchImpl, timeoutMs: options.timeoutMs });
   },
+
+  /**
+   * POST a pre-serialized body with no signature or event headers.
+   *
+   * For alert channels that store a raw endpoint on the channel itself rather
+   * than referencing a WebhookIntegration. Those predate the integration model
+   * and carry no secret, so there is nothing to sign with — and their receivers
+   * were built against the unsigned, un-enveloped body, so changing either
+   * would break them. Goes through the same `postRaw` as every other outbound
+   * request, so URL validation, connect-time IP pinning, the no-redirect rule
+   * and the timeout all still apply.
+   */
+  sendRaw(endpoint: string, body: string, options: WebhookNotifierOptions = {}): Promise<DeliveryResult> {
+    return postRaw(endpoint, body, {
+      fetchImpl: options.fetchImpl,
+      timeoutMs: options.timeoutMs,
+    });
+  },
 };
