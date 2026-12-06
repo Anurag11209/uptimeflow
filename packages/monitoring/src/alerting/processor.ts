@@ -2,6 +2,7 @@ import type { Job } from "bullmq";
 import type { AlertChannelType, PrismaClient } from "@backend-uptime/db";
 import { redactAndTruncate } from "@backend-uptime/shared";
 import { ALERT_TEST_JOB_NAME, type AlertJobData } from "./queue.js";
+import { recordChannelVerified } from "./verification.js";
 import type { AlertPayload, AlertTransport } from "./transports.js";
 
 export interface AlertProcessorLogger {
@@ -29,6 +30,12 @@ export interface AlertJobResult {
   delivered?: boolean;
   /** True when this was an operator test send rather than a real incident. */
   test?: boolean;
+  /**
+   * Test sends only: whether the channel was marked verified. False when the
+   * configuration changed between the send and the record, so the message
+   * cannot vouch for what the row now holds.
+   */
+  verifiedChannel?: boolean;
 }
 
 /**
@@ -54,7 +61,19 @@ export function createAlertProcessor(deps: AlertProcessorDeps) {
         status: true,
         // organizationId travels with the channel so a transport that resolves
         // related rows (e.g. SLACK → SlackIntegration) can scope by tenant.
-        channel: { select: { id: true, organizationId: true, type: true, name: true, config: true } },
+        // `updatedAt` is the version of the configuration we are about to test.
+        // Carried through so acceptance can only be recorded against the exact
+        // destination the message was sent to — see recordChannelVerified.
+        channel: {
+          select: {
+            id: true,
+            organizationId: true,
+            type: true,
+            name: true,
+            config: true,
+            updatedAt: true,
+          },
+        },
         incident: {
           select: {
             id: true,
@@ -148,11 +167,27 @@ export function createAlertProcessor(deps: AlertProcessorDeps) {
           where: { id: delivery.id },
           data: { status: "SENT", providerMessageId },
         });
-        deps.logger?.info(
-          { deliveryId, channelType: delivery.channel.type },
-          "test alert accepted by provider",
+
+        // Recorded here, by the worker that actually sent the message — not by
+        // whoever happens to poll for the result. Verification must not depend
+        // on a dashboard staying open, and a read endpoint must not write.
+        const verifiedChannel = await recordChannelVerified(
+          deps.prisma,
+          {
+            channelId: delivery.channel.id,
+            organizationId: delivery.channel.organizationId,
+            configVersion: delivery.channel.updatedAt,
+          },
+          new Date(),
         );
-        return { deliveryId, delivered: true, test: true };
+
+        deps.logger?.info(
+          { deliveryId, channelType: delivery.channel.type, verifiedChannel },
+          verifiedChannel
+            ? "test alert accepted by provider"
+            : "test alert accepted, but the channel changed during the test — not marked verified",
+        );
+        return { deliveryId, delivered: true, test: true, verifiedChannel };
       }
 
       await deps.prisma.notificationDelivery.update({

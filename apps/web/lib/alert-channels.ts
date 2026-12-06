@@ -151,7 +151,15 @@ export function useDisableAlertChannel(orgId: string) {
  * all the API can confirm is that the test was accepted for delivery.
  */
 export type TestSendResult =
-  | { outcome: "accepted"; verifiedAt: string }
+  | {
+      outcome: "accepted";
+      /**
+       * Null when the provider accepted the message but the channel was edited
+       * while it was in flight — the destination now in the row was never
+       * tested, so it is not marked verified.
+       */
+      verifiedAt: string | null;
+    }
   | { outcome: "queued"; deliveryId: string; queuedAt: string };
 
 export type TestSendState = "queued" | "sending" | "accepted" | "failed";

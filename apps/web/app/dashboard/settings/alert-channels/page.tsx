@@ -329,6 +329,14 @@ export default function AlertChannelsPage() {
           queuedAt: Date.parse(result.queuedAt),
         });
         toast(`Test queued for "${channel.name}".`, "success");
+      } else if (result.verifiedAt === null) {
+        // Accepted, but the channel changed mid-test, so it was not marked
+        // verified. Saying "accepted" alone would imply the destination now in
+        // the row had been proven, which it has not.
+        toast(
+          `Test accepted, but "${channel.name}" changed while it was sending — test again to verify it.`,
+          "success",
+        );
       } else {
         toast(`Test message accepted for "${channel.name}".`, "success");
       }

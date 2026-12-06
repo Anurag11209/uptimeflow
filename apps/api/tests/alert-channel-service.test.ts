@@ -467,10 +467,34 @@ describe("test", () => {
     expect(result).toMatchObject({ outcome: "accepted" });
     expect(result!.verifiedAt).toBeInstanceOf(Date);
     expect(calls[0]!.url).toBe(SLACK_WEBHOOK_URL);
-    expect(prisma.alertChannel.update).toHaveBeenCalledWith({
-      where: { id: "chan_1" },
+    // Conditional on the channel still holding the configuration that was
+    // tested: the send takes real time, during which an operator can repoint
+    // the channel somewhere that was never tested.
+    expect(prisma.alertChannel.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "chan_1",
+        organizationId: "org_1",
+        deletedAt: null,
+        updatedAt: mockRow.updatedAt,
+      },
       data: { verifiedAt: result!.verifiedAt },
     });
+    expect(prisma.alertChannel.update).not.toHaveBeenCalled();
+  });
+
+  it("reports accepted-but-unverified when the channel changed mid-send", async () => {
+    // updateCount: 0 models the guard matching no row — the version token moved
+    // because the channel was edited (or deleted) while the test was in flight.
+    const prisma = makeP({ findFirst: slackRow, updateCount: 0 });
+    const { fetchImpl } = makeFetch({ status: 200, body: "ok" });
+    const svc = makeService(prisma, passingLimits(), fetchImpl);
+
+    const result = await svc.test("org_1", "chan_1", actor);
+
+    // The send genuinely succeeded, so the outcome is still "accepted"…
+    expect(result).toMatchObject({ outcome: "accepted" });
+    // …but we will not vouch for the configuration now in the row.
+    expect(result!.verifiedAt).toBeNull();
   });
 
   it("sends a 'test' event, not a fabricated incident", async () => {
@@ -492,6 +516,7 @@ describe("test", () => {
     const svc = makeService(prisma, passingLimits(), fetchImpl);
 
     await expect(svc.test("org_1", "chan_1", actor)).rejects.toThrow(/404.*no_service/);
+    expect(prisma.alertChannel.updateMany).not.toHaveBeenCalled();
     expect(prisma.alertChannel.update).not.toHaveBeenCalled();
   });
 
@@ -573,8 +598,13 @@ describe("integration-backed channels (DISCORD, MICROSOFT_TEAMS, TELEGRAM)", () 
 
     expect(result).toMatchObject({ outcome: "accepted" });
     expect(calls).toHaveLength(1);
-    expect(prisma.alertChannel.update).toHaveBeenCalledWith({
-      where: { id: "chan_1" },
+    expect(prisma.alertChannel.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "chan_1",
+        organizationId: "org_1",
+        deletedAt: null,
+        updatedAt: mockRow.updatedAt,
+      },
       data: { verifiedAt: result!.verifiedAt },
     });
   });
@@ -585,7 +615,7 @@ describe("integration-backed channels (DISCORD, MICROSOFT_TEAMS, TELEGRAM)", () 
     const svc = makeService(prisma, passingLimits(), fetchImpl);
 
     await expect(svc.test("org_1", "chan_1", actor)).rejects.toThrow(/403.*forbidden/);
-    expect(prisma.alertChannel.update).not.toHaveBeenCalled();
+    expect(prisma.alertChannel.updateMany).not.toHaveBeenCalled();
   });
 
   it("posts Telegram sendMessage to the api.telegram.org bot endpoint", async () => {

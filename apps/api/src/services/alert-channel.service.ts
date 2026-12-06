@@ -7,6 +7,7 @@ import type {
 } from "@backend-uptime/db";
 import {
   ALERT_TEST_JOB_NAME,
+  recordChannelVerified,
   resolveSlackWebhookUrl,
   resolveDiscordWebhookUrl,
   resolveMsTeamsWebhookUrl,
@@ -80,7 +81,15 @@ export interface AlertChannelDetail extends AlertChannelItem {
  * provider's verdict arrives later and is polled via `getTestStatus`.
  */
 export type TestSendResult =
-  | { outcome: "accepted"; verifiedAt: Date }
+  | {
+      outcome: "accepted";
+      /**
+       * When the channel was marked verified. Null means the provider accepted
+       * the message but the channel was edited while it was in flight, so the
+       * configuration now in the row was never tested and is not vouched for.
+       */
+      verifiedAt: Date | null;
+    }
   | { outcome: "queued"; deliveryId: string; queuedAt: Date };
 
 export type TestSendState = "queued" | "sending" | "accepted" | "failed";
@@ -501,7 +510,8 @@ export function createAlertChannelService(deps: {
     async test(organizationId, channelId, actor) {
       const channel = await prisma.alertChannel.findFirst({
         where: { id: channelId, organizationId, deletedAt: null },
-        select: { id: true, type: true, name: true, config: true },
+        // updatedAt is the version of the configuration about to be tested.
+        select: { id: true, type: true, name: true, config: true, updatedAt: true },
       });
       if (!channel) return null;
 
@@ -549,8 +559,17 @@ export function createAlertChannelService(deps: {
         );
       }
 
-      const verifiedAt = new Date();
-      await prisma.alertChannel.update({ where: { id: channelId }, data: { verifiedAt } });
+      // Same guard as the queued path: the send took real time, during which
+      // the channel could have been pointed somewhere else. An unconditional
+      // update here would mark the new destination verified on the strength of
+      // a message delivered to the old one.
+      const at = new Date();
+      const verified = await recordChannelVerified(
+        prisma,
+        { channelId, organizationId, configVersion: channel.updatedAt },
+        at,
+      );
+
       await auditLogs.log({
         organizationId,
         actorId: actor.userId,
@@ -558,9 +577,10 @@ export function createAlertChannelService(deps: {
         action: "alert_channel.tested",
         resourceType: "alertChannel",
         resourceId: channelId,
+        metadata: { verified },
       });
 
-      return { outcome: "accepted", verifiedAt };
+      return { outcome: "accepted", verifiedAt: verified ? at : null };
     },
 
     async getTestStatus(organizationId, deliveryId) {
@@ -581,18 +601,17 @@ export function createAlertChannelService(deps: {
       });
       if (!row) return null;
 
+      // Strictly read-only.
+      //
+      // An earlier version stamped verifiedAt here, on first observation of
+      // acceptance. Two things were wrong with that. A GET mutated state, so
+      // whether a channel ended up verified depended on someone keeping the
+      // dashboard open long enough to poll. And the stamp was unconditional, so
+      // a result arriving for address A would verify whatever the channel held
+      // by then — including a replacement address B that had never been tested.
+      // The worker records acceptance now, against the exact configuration it
+      // sent to (recordChannelVerified).
       const state = TEST_STATE_BY_STATUS[row.status];
-
-      // Stamp verification on first observation of acceptance. Done here rather
-      // than in the worker so the worker stays generic about alert deliveries
-      // and does not need to know what "a verified channel" means. The write is
-      // idempotent, so polling cannot double-apply it.
-      if (state === "accepted") {
-        await prisma.alertChannel.updateMany({
-          where: { id: row.channelId, organizationId, verifiedAt: null },
-          data: { verifiedAt: new Date() },
-        });
-      }
 
       return {
         deliveryId: row.id,

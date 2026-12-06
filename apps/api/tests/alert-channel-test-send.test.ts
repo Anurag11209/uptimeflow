@@ -36,24 +36,29 @@ const passingLimits = {
 interface Harness {
   deliveries: Record<string, Record<string, unknown>>;
   enqueued: Array<{ name: string; data: Record<string, unknown>; opts?: unknown }>;
-  channelUpdates: Array<Record<string, unknown>>;
+  /** Every mutating call the service makes, so a read path can be proven read-only. */
+  writes: Array<{ model: string; op: string }>;
 }
 
 function makeService(opts: { channel?: unknown; withQueue?: boolean } = {}) {
-  const h: Harness = { deliveries: {}, enqueued: [], channelUpdates: [] };
+  const h: Harness = { deliveries: {}, enqueued: [], writes: [] };
   let seq = 0;
 
   const prisma = {
     alertChannel: {
       findFirst: async () => (opts.channel === undefined ? emailChannel : opts.channel),
-      update: async () => ({}),
-      updateMany: async (args: { data: Record<string, unknown> }) => {
-        h.channelUpdates.push(args.data);
+      update: async () => {
+        h.writes.push({ model: "alertChannel", op: "update" });
+        return {};
+      },
+      updateMany: async () => {
+        h.writes.push({ model: "alertChannel", op: "updateMany" });
         return { count: 1 };
       },
     },
     notificationDelivery: {
       create: async ({ data }: { data: Record<string, unknown> }) => {
+        h.writes.push({ model: "notificationDelivery", op: "create" });
         seq += 1;
         const id = `del_${seq}`;
         h.deliveries[id] = {
@@ -152,7 +157,7 @@ describe("polling a queued test send", () => {
     expect(status).toMatchObject({ state: "queued", error: null, attempts: 0 });
   });
 
-  it("reports 'sending', then 'accepted', and stamps the channel verified", async () => {
+  it("reports 'sending', then 'accepted'", async () => {
     const { service, h } = makeService();
     const queued = await service.test("org_1", "chan_email", actor);
     if (queued?.outcome !== "queued") throw new Error("expected a queued result");
@@ -164,10 +169,63 @@ describe("polling a queued test send", () => {
 
     h.deliveries[queued.deliveryId]!.status = "SENT";
     h.deliveries[queued.deliveryId]!.providerMessageId = "ses-1";
-    const accepted = await service.getTestStatus("org_1", queued.deliveryId);
+    expect(await service.getTestStatus("org_1", queued.deliveryId)).toMatchObject({
+      state: "accepted",
+      providerMessageId: "ses-1",
+    });
+  });
 
-    expect(accepted).toMatchObject({ state: "accepted", providerMessageId: "ses-1" });
-    expect(h.channelUpdates.at(-1)).toHaveProperty("verifiedAt");
+  it("writes nothing, in any state — polling is strictly read-only", async () => {
+    // An earlier version stamped verifiedAt here on first observing
+    // acceptance. That made a GET mutate state, made verification depend on a
+    // dashboard being open to poll, and stamped whatever the channel held by
+    // then rather than what was tested. The worker records it now.
+    const { service, h } = makeService();
+    const queued = await service.test("org_1", "chan_email", actor);
+    if (queued?.outcome !== "queued") throw new Error("expected a queued result");
+
+    // Only the enqueue wrote anything. Everything after this must not.
+    const writesAfterQueueing = h.writes.length;
+
+    for (const status of ["PENDING", "SENDING", "SENT", "DELIVERED", "FAILED", "BOUNCED"]) {
+      h.deliveries[queued.deliveryId]!.status = status;
+      await service.getTestStatus("org_1", queued.deliveryId);
+      // Poll repeatedly in each state: a "first observation" write would show up.
+      await service.getTestStatus("org_1", queued.deliveryId);
+    }
+
+    expect(h.writes).toHaveLength(writesAfterQueueing);
+    expect(h.writes.filter((w) => w.model === "alertChannel")).toHaveLength(0);
+  });
+
+  it("never verifies a channel even when the delivery reports acceptance", async () => {
+    // The specific regression: observing SENT must not confer verification,
+    // because the observer does not know what configuration was tested.
+    const { service, h } = makeService();
+    const queued = await service.test("org_1", "chan_email", actor);
+    if (queued?.outcome !== "queued") throw new Error("expected a queued result");
+
+    h.deliveries[queued.deliveryId]!.status = "SENT";
+    await service.getTestStatus("org_1", queued.deliveryId);
+
+    expect(h.writes.some((w) => w.model === "alertChannel")).toBe(false);
+  });
+
+  it("still answers correctly when nobody polls until long after the send", async () => {
+    // Closing the dashboard and coming back later must not change the answer,
+    // and must not trigger a late write.
+    const { service, h } = makeService();
+    const queued = await service.test("org_1", "chan_email", actor);
+    if (queued?.outcome !== "queued") throw new Error("expected a queued result");
+
+    h.deliveries[queued.deliveryId]!.status = "SENT";
+    h.deliveries[queued.deliveryId]!.providerMessageId = "ses-late";
+    const before = h.writes.length;
+
+    const status = await service.getTestStatus("org_1", queued.deliveryId);
+
+    expect(status).toMatchObject({ state: "accepted", providerMessageId: "ses-late" });
+    expect(h.writes).toHaveLength(before);
   });
 
   it("surfaces the redacted provider error when it failed", async () => {
