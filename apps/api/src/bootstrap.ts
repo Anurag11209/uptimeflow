@@ -3,7 +3,11 @@ import { Redis } from "ioredis";
 import { createPrisma } from "@backend-uptime/db";
 import { createAuth } from "@backend-uptime/auth";
 import { createEmailProvider, createEmailQueue, createQueueConnection } from "@backend-uptime/notifications";
-import { createIntegrationDispatcher, createIntegrationQueue } from "@backend-uptime/monitoring";
+import {
+  createAlertQueue,
+  createIntegrationDispatcher,
+  createIntegrationQueue,
+} from "@backend-uptime/monitoring";
 import { createStripeBillingProvider, createStripeClient } from "@backend-uptime/billing";
 import { parseEmailConfig } from "@backend-uptime/config/email";
 import type { Env } from "./env.js";
@@ -29,6 +33,9 @@ export async function bootstrap(env: Env, logger: Logger): Promise<RunningApi> {
   const queueConnection = createQueueConnection(env.REDIS_URL);
   const emailQueue = createEmailQueue(queueConnection);
   const integrationQueue = createIntegrationQueue(queueConnection);
+  // Operator test sends ride the real alert queue so a test proves the actual
+  // delivery path, worker included (see ALERT_TEST_JOB_NAME).
+  const alertQueue = createAlertQueue(queueConnection);
   const integrationDispatcher = createIntegrationDispatcher({
     prisma,
     queue: integrationQueue,
@@ -107,6 +114,7 @@ export async function bootstrap(env: Env, logger: Logger): Promise<RunningApi> {
     integrationDispatcher,
     billingProvider,
     statusNotifier,
+    alertQueue,
     services: { planLimits },
   });
 
@@ -127,6 +135,7 @@ export async function bootstrap(env: Env, logger: Logger): Promise<RunningApi> {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await emailQueue.close().catch((err) => logger.warn({ err }, "queue close failed"));
     await integrationQueue.close().catch((err) => logger.warn({ err }, "integration queue close failed"));
+    await alertQueue.close().catch((err) => logger.warn({ err }, "alert queue close failed"));
     await queueConnection.quit().catch(() => queueConnection.disconnect());
     await redis.quit().catch(() => redis.disconnect());
     await prisma.$disconnect().catch((err) => logger.warn({ err }, "prisma disconnect failed"));

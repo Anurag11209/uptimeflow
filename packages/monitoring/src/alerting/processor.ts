@@ -1,6 +1,7 @@
 import type { Job } from "bullmq";
 import type { AlertChannelType, PrismaClient } from "@backend-uptime/db";
-import type { AlertJobData } from "./queue.js";
+import { redactAndTruncate } from "@backend-uptime/shared";
+import { ALERT_TEST_JOB_NAME, type AlertJobData } from "./queue.js";
 import type { AlertPayload, AlertTransport } from "./transports.js";
 
 export interface AlertProcessorLogger {
@@ -26,6 +27,8 @@ export interface AlertJobResult {
   deliveryId: string;
   skipped?: "no_delivery" | "already_delivered" | "no_transport";
   delivered?: boolean;
+  /** True when this was an operator test send rather than a real incident. */
+  test?: boolean;
 }
 
 /**
@@ -39,6 +42,10 @@ export function createAlertProcessor(deps: AlertProcessorDeps) {
 
   return async (job: Job<AlertJobData>): Promise<AlertJobResult> => {
     const { deliveryId, incidentId } = job.data;
+    // Test sends share this processor, queue and transport map with real alerts
+    // on purpose — see ALERT_TEST_JOB_NAME. Only the payload source and the
+    // timeline write differ.
+    const isTest = job.name === ALERT_TEST_JOB_NAME;
 
     const delivery = await deps.prisma.notificationDelivery.findUnique({
       where: { id: deliveryId },
@@ -61,9 +68,12 @@ export function createAlertProcessor(deps: AlertProcessorDeps) {
         },
       },
     });
-    if (!delivery || !delivery.incident) return { deliveryId, skipped: "no_delivery" };
+    if (!delivery) return { deliveryId, skipped: "no_delivery" };
+    // A real alert whose incident vanished is unprocessable. A test send has no
+    // incident by design, so the same check would discard every test.
+    if (!isTest && !delivery.incident) return { deliveryId, skipped: "no_delivery" };
     if (delivery.status === "DELIVERED" || delivery.status === "SENT") {
-      return { deliveryId, skipped: "already_delivered" };
+      return { deliveryId, skipped: "already_delivered", test: isTest };
     }
 
     const transport = transports[delivery.channel.type];
@@ -89,25 +99,71 @@ export function createAlertProcessor(deps: AlertProcessorDeps) {
       data: { status: "SENDING", attempts: { increment: 1 }, sentAt: now },
     });
 
-    const payload: AlertPayload = {
-      kind: job.data.kind,
-      incidentId,
-      monitorName: delivery.incident.monitor?.name ?? "monitor",
-      title: delivery.incident.title,
-      severity: delivery.incident.severity,
-      summary: delivery.incident.summary,
-      occurredAt: now.toISOString(),
-    };
+    let payload: AlertPayload;
+    if (isTest) {
+      payload = {
+        // Always "opened": a test is a one-shot message, and rendering it as a
+        // recovery would exercise copy that only makes sense after an outage.
+        kind: "opened",
+        // No incident exists for a test send. The delivery id keeps the message
+        // traceable from the inbox back to the row; the dashboard renders a
+        // clean "Incident not found" for it rather than erroring. PR-B gives
+        // test sends a CTA of their own.
+        incidentId: deliveryId,
+        monitorName: delivery.channel.name,
+        title: `Test alert from ${delivery.channel.name}`,
+        // Drives the subject prefix, so the message reads "[TEST] …" and is
+        // never mistaken for a real page.
+        severity: "TEST",
+        summary: "If you can read this, this channel can page you. No incident was created.",
+        occurredAt: now.toISOString(),
+      };
+    } else {
+      const incident = delivery.incident;
+      // Unreachable — guarded above. Re-checked so the payload below needs no
+      // non-null assertion.
+      if (!incident) return { deliveryId, skipped: "no_delivery" };
+      payload = {
+        kind: job.data.kind,
+        incidentId: incident.id,
+        monitorName: incident.monitor?.name ?? "monitor",
+        title: incident.title,
+        severity: incident.severity,
+        summary: incident.summary,
+        occurredAt: now.toISOString(),
+      };
+    }
 
     try {
       const { providerMessageId } = await transport(delivery.channel, payload);
+
+      if (isTest) {
+        // SENT, not DELIVERED: the transport resolving means the provider
+        // ACCEPTED the message, which is all we can observe synchronously.
+        // Actual inbox receipt only becomes knowable via provider feedback
+        // (SES events), which nothing consumes yet. Real alerts still write
+        // DELIVERED here; unifying them is a follow-up, and the dashboard maps
+        // both to "accepted" so the distinction never misleads a customer.
+        await deps.prisma.notificationDelivery.update({
+          where: { id: delivery.id },
+          data: { status: "SENT", providerMessageId },
+        });
+        deps.logger?.info(
+          { deliveryId, channelType: delivery.channel.type },
+          "test alert accepted by provider",
+        );
+        return { deliveryId, delivered: true, test: true };
+      }
+
       await deps.prisma.notificationDelivery.update({
         where: { id: delivery.id },
         data: { status: "DELIVERED", deliveredAt: new Date(), providerMessageId },
       });
       await deps.prisma.incidentEvent.create({
         data: {
-          incidentId,
+          // A test writes no timeline entry — there is no incident to annotate,
+          // and a synthetic one would pollute real incident history.
+          incidentId: payload.incidentId,
           type: "NOTIFICATION_SENT",
           message: `Alert (${job.data.kind}) sent via ${delivery.channel.name}.`,
           metadata: { channelId: delivery.channel.id, channelType: delivery.channel.type, deliveryId },
@@ -116,12 +172,23 @@ export function createAlertProcessor(deps: AlertProcessorDeps) {
       deps.logger?.info({ deliveryId, channelType: delivery.channel.type }, "alert delivered");
       return { deliveryId, delivered: true };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const raw = error instanceof Error ? error.message : String(error);
+      // Provider errors routinely echo the credential back (a webhook URL is
+      // the credential). This column is rendered in the dashboard, so redact
+      // before it is stored, not at display time.
+      const message = redactAndTruncate(raw);
       await deps.prisma.notificationDelivery.update({
         where: { id: delivery.id },
-        data: { status: "FAILED", lastError: message.slice(0, 500) },
+        data: { status: "FAILED", lastError: message },
       });
-      deps.logger?.error({ deliveryId, err: message }, "alert delivery failed");
+      deps.logger?.error({ deliveryId, err: message, test: isTest }, "alert delivery failed");
+      if (isTest) {
+        // Do not rethrow: a test is enqueued with attempts=1, so BullMQ would
+        // not retry anyway, and failing the job would count an operator's
+        // deliberate test against real alert-failure metrics. The outcome is
+        // already durable on the delivery row, which is what the UI polls.
+        return { deliveryId, delivered: false, test: true };
+      }
       throw error; // surface to BullMQ retry/backoff
     }
   };

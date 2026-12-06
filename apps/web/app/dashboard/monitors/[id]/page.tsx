@@ -29,6 +29,7 @@ import {
   formatUptimePercent,
   incidentStatusMeta,
   monitorTarget,
+  notificationRouteBadge,
   monitorTypeLabel,
   regionLabel,
   toDailyAvailability,
@@ -132,10 +133,30 @@ export default function MonitorDetailPage() {
               {m.name}
             </h1>
             <HealthBadge health={m.health} />
+            {(() => {
+              const badge = notificationRouteBadge(m.notificationRoute);
+              return badge ? (
+                <span title={badge.hint}>
+                  <Badge tone={badge.tone}>{badge.label}</Badge>
+                </span>
+              ) : null;
+            })()}
           </div>
           <p className="mt-1 truncate font-[family-name:var(--font-mono)] text-sm text-muted">
             {monitorTarget(m)}
           </p>
+          {(() => {
+            const badge = notificationRouteBadge(m.notificationRoute);
+            return badge ? (
+              <p className="mt-2 max-w-xl text-xs text-down">
+                {badge.hint}{" "}
+                <Link href="/dashboard/settings/alert-channels" className="underline">
+                  Add a destination
+                </Link>
+                .
+              </p>
+            ) : null;
+          })()}
         </div>
         {canManage ? (
           <div className="flex shrink-0 gap-2">

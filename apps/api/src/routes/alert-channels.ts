@@ -181,11 +181,38 @@ export function alertChannelsRouter(deps: AlertChannelsRouterDeps): Router {
         actorOf(req),
       );
       if (!result) throw AppError.notFound("Alert channel not found.");
-      res.json(result);
+      // 202 for a queued send: the provider has not answered yet, and the
+      // client must poll the status route below. 200 only when the provider
+      // already accepted it synchronously.
+      res.status(result.outcome === "queued" ? 202 : 200).json(result);
     } catch (err) {
       next(err);
     }
   });
+
+  // Poll the outcome of a queued test send. Read-only, so it takes the "read"
+  // permission even though queueing the test takes "update" — a viewer who is
+  // handed the link should be able to see whether alerting works.
+  router.get(
+    "/:channelId/test/:deliveryId",
+    requirePermission("alertChannel", "read"),
+    async (req, res, next) => {
+      try {
+        const deliveryId = req.params.deliveryId;
+        if (typeof deliveryId !== "string" || deliveryId.length === 0) {
+          throw AppError.notFound("Test send not found.");
+        }
+        const status = await deps.channels.getTestStatus(
+          req.orgContext!.organizationId,
+          deliveryId,
+        );
+        if (!status) throw AppError.notFound("Test send not found.");
+        res.json(status);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   // ── Delete ──────────────────────────────────────────────────────────────────
   router.delete(

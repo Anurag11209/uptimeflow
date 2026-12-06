@@ -106,6 +106,17 @@ export interface RecentCheckPoint {
   checkedAt: string;
 }
 
+/**
+ * Whether an outage on this monitor would reach a human. Mirrors the server's
+ * computation (monitor.service.ts) — a monitor is covered by an enabled bound
+ * channel OR by a live escalation policy that has at least one target.
+ */
+export interface MonitorNotificationRoute {
+  activeChannelCount: number;
+  hasEscalationRoute: boolean;
+  active: boolean;
+}
+
 export interface MonitorListItem {
   id: string;
   name: string;
@@ -127,6 +138,7 @@ export interface MonitorListItem {
   updatedAt: string;
   /** Most recent checks, oldest → newest. Powers the list-view heartbeat strip. */
   recentChecks: RecentCheckPoint[];
+  notificationRoute: MonitorNotificationRoute;
 }
 
 export interface MonitorDetail extends Omit<MonitorListItem, "recentChecks"> {
@@ -414,6 +426,34 @@ export function useSetMonitorChannels(orgId: string, id: string) {
 // ─── Display helpers (pure, unit-tested) ────────────────────────────────────
 
 export type Tone = "up" | "down" | "muted" | "brand" | "default";
+
+/**
+ * Badge for a monitor's alert coverage.
+ *
+ * Returns null when the monitor is covered — the common case should add no
+ * visual noise. "Notifications off" is deliberately blunt: the previous
+ * behaviour was to open incidents and page nobody, which customers only
+ * discovered during a real outage.
+ */
+export function notificationRouteBadge(
+  route: MonitorNotificationRoute | undefined,
+): { label: string; tone: Tone; hint: string } | null {
+  // Treat an absent route as covered: an older client reading a newer payload
+  // should not cry wolf on every row.
+  if (!route || route.active) return null;
+  return {
+    label: "Notifications off",
+    tone: "down",
+    hint: "No enabled alert channel and no escalation policy — an outage here would notify nobody.",
+  };
+}
+
+/** Count of monitors in a page that would notify nobody. */
+export function monitorsWithoutNotificationRoute(
+  monitors: { notificationRoute?: MonitorNotificationRoute }[],
+): number {
+  return monitors.filter((m) => m.notificationRoute && !m.notificationRoute.active).length;
+}
 
 export const MONITOR_TYPE_LABELS: Record<MonitorType, string> = {
   HTTP: "HTTP(S)",

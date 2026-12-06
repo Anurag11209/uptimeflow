@@ -26,6 +26,8 @@ import {
   useDeleteMonitor,
   useMonitors,
   useToggleMonitorState,
+  notificationRouteBadge,
+  monitorsWithoutNotificationRoute,
   type MonitorHealth,
   type MonitorListItem,
   type MonitorType,
@@ -79,6 +81,10 @@ export default function MonitorsPage() {
   const [toDelete, setToDelete] = useState<MonitorListItem | null>(null);
 
   const monitors = data?.items ?? [];
+  // Counted over the loaded page, not the whole org — the list is cursor
+  // paginated, so a total would need a separate query. Understating is safe
+  // here: any non-zero count already sends the operator to the fix.
+  const uncoveredCount = monitorsWithoutNotificationRoute(monitors);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -144,6 +150,26 @@ export default function MonitorsPage() {
           </ButtonLink>
         ) : null}
       </header>
+
+      {/*
+        Passive coverage signal. Existing monitors are never re-bound to a
+        channel automatically — silently routing alerts to an address the owner
+        never chose would be a surprise, possibly to someone who has left. So
+        the gap is surfaced instead, and the fix stays an explicit decision.
+      */}
+      {uncoveredCount > 0 && (
+        <Alert tone="warning">
+          <strong>
+            {uncoveredCount} {uncoveredCount === 1 ? "monitor has" : "monitors have"} no alert
+            destination.
+          </strong>{" "}
+          An outage on {uncoveredCount === 1 ? "it" : "them"} would notify nobody.{" "}
+          <Link href="/dashboard/settings/alert-channels" className="underline">
+            Add a destination
+          </Link>
+          , then bind it on the monitor.
+        </Alert>
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-56 flex-1">
@@ -230,6 +256,14 @@ export default function MonitorsPage() {
                         <p className="truncate font-[family-name:var(--font-mono)] text-xs text-muted">
                           {monitorTarget(m)}
                         </p>
+                        {(() => {
+                          const badge = notificationRouteBadge(m.notificationRoute);
+                          return badge ? (
+                            <span className="mt-1 inline-flex" title={badge.hint}>
+                              <Badge tone={badge.tone}>{badge.label}</Badge>
+                            </span>
+                          ) : null;
+                        })()}
                       </td>
                       <td className="px-4 py-3">
                         <Badge tone="muted">{monitorTypeLabel(m.type)}</Badge>

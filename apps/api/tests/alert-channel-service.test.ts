@@ -464,7 +464,7 @@ describe("test", () => {
 
     const result = await svc.test("org_1", "chan_1", actor);
 
-    expect(result).toMatchObject({ ok: true });
+    expect(result).toMatchObject({ outcome: "accepted" });
     expect(result!.verifiedAt).toBeInstanceOf(Date);
     expect(calls[0]!.url).toBe(SLACK_WEBHOOK_URL);
     expect(prisma.alertChannel.update).toHaveBeenCalledWith({
@@ -571,7 +571,7 @@ describe("integration-backed channels (DISCORD, MICROSOFT_TEAMS, TELEGRAM)", () 
 
     const result = await svc.test("org_1", "chan_1", actor);
 
-    expect(result).toMatchObject({ ok: true });
+    expect(result).toMatchObject({ outcome: "accepted" });
     expect(calls).toHaveLength(1);
     expect(prisma.alertChannel.update).toHaveBeenCalledWith({
       where: { id: "chan_1" },

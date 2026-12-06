@@ -1,10 +1,17 @@
 import { AppError, buildPage, type Page } from "@backend-uptime/shared";
-import type { AlertChannelType, Prisma, PrismaClient } from "@backend-uptime/db";
+import type {
+  AlertChannelType,
+  NotificationStatus,
+  Prisma,
+  PrismaClient,
+} from "@backend-uptime/db";
 import {
+  ALERT_TEST_JOB_NAME,
   resolveSlackWebhookUrl,
   resolveDiscordWebhookUrl,
   resolveMsTeamsWebhookUrl,
   resolveTelegramCredentials,
+  type AlertEnqueuer,
 } from "@backend-uptime/monitoring";
 import {
   DiscordNotifier,
@@ -62,11 +69,40 @@ export interface AlertChannelDetail extends AlertChannelItem {
   boundMonitorIds: string[];
 }
 
-export interface TestSendResult {
-  ok: true;
-  /** Stamped on the channel when a test message is actually accepted. */
-  verifiedAt: Date;
+/**
+ * Outcome of asking for a test send.
+ *
+ * Two shapes because the two channel families answer on different timescales.
+ * Integration-backed channels (Slack, Discord, Telegram, Teams) have a
+ * synchronous provider right here in the API, so the answer is immediate.
+ * Queue-backed channels (EMAIL, WEBHOOK) have their sender in the worker, so
+ * the API can only confirm the test was accepted onto the alert queue — the
+ * provider's verdict arrives later and is polled via `getTestStatus`.
+ */
+export type TestSendResult =
+  | { outcome: "accepted"; verifiedAt: Date }
+  | { outcome: "queued"; deliveryId: string; queuedAt: Date };
+
+export type TestSendState = "queued" | "sending" | "accepted" | "failed";
+
+export interface TestSendStatus {
+  deliveryId: string;
+  state: TestSendState;
+  /** Provider error, already credential-redacted by the worker. */
+  error: string | null;
+  providerMessageId: string | null;
+  attempts: number;
+  queuedAt: Date;
+  sentAt: Date | null;
 }
+
+/**
+ * Channel types whose transport lives in the worker, not in the API. A test for
+ * these goes on the real alert queue so it exercises the path a genuine outage
+ * takes — including the worker. If the worker is down the test stays "queued",
+ * which is the honest answer and exactly what an operator needs to know.
+ */
+const QUEUED_TEST_TYPES: AlertChannelType[] = ["EMAIL", "WEBHOOK"];
 
 // ─── Service interface ────────────────────────────────────────────────────────
 
@@ -101,6 +137,11 @@ export interface AlertChannelService {
     channelId: string,
     actor: AlertChannelActor,
   ): Promise<TestSendResult | null>;
+  /**
+   * Poll the outcome of a queued test send. Null when the delivery does not
+   * exist or belongs to another organization.
+   */
+  getTestStatus(organizationId: string, deliveryId: string): Promise<TestSendStatus | null>;
 }
 
 // ─── Prisma select shapes ─────────────────────────────────────────────────────
@@ -237,6 +278,12 @@ export function createAlertChannelService(deps: {
   planLimits: PlanLimitsService;
   /** Injected in tests; defaults to the notifier's own hardened HTTP path. */
   fetchImpl?: FetchLike;
+  /**
+   * The real monitor-alert queue. Absent in tests that never exercise a
+   * queue-backed test send, and absent if Redis is unconfigured — in which
+   * case a test for EMAIL/WEBHOOK answers 503 rather than pretending.
+   */
+  alertQueue?: AlertEnqueuer;
 }): AlertChannelService {
   const { prisma, auditLogs, planLimits } = deps;
 
@@ -460,10 +507,17 @@ export function createAlertChannelService(deps: {
 
       const provider = INTEGRATION_CHANNELS[channel.type];
       if (!provider) {
+        // Queue-backed types (EMAIL, WEBHOOK) have no synchronous provider here
+        // because their transport lives in the worker. Put the test on the real
+        // alert queue instead of refusing it.
+        if (QUEUED_TEST_TYPES.includes(channel.type)) {
+          return queueTestSend(organizationId, channel.id, actor);
+        }
         throw new AppError(
           "bad_request",
           `${channel.type} channels cannot deliver yet, so there is nothing to test. ` +
-            `Only ${TESTABLE_TYPES.join(", ")} channels send real notifications in this build.`,
+            `Only ${[...TESTABLE_TYPES, ...QUEUED_TEST_TYPES].join(", ")} channels send real ` +
+            `notifications in this build.`,
         );
       }
 
@@ -506,7 +560,116 @@ export function createAlertChannelService(deps: {
         resourceId: channelId,
       });
 
-      return { ok: true, verifiedAt };
+      return { outcome: "accepted", verifiedAt };
+    },
+
+    async getTestStatus(organizationId, deliveryId) {
+      const row = await prisma.notificationDelivery.findFirst({
+        // Scoped by organizationId, not just id: the delivery id arrives from
+        // the client, so an unscoped read would expose another tenant's send.
+        where: { id: deliveryId, organizationId },
+        select: {
+          id: true,
+          status: true,
+          lastError: true,
+          providerMessageId: true,
+          attempts: true,
+          createdAt: true,
+          sentAt: true,
+          channelId: true,
+        },
+      });
+      if (!row) return null;
+
+      const state = TEST_STATE_BY_STATUS[row.status];
+
+      // Stamp verification on first observation of acceptance. Done here rather
+      // than in the worker so the worker stays generic about alert deliveries
+      // and does not need to know what "a verified channel" means. The write is
+      // idempotent, so polling cannot double-apply it.
+      if (state === "accepted") {
+        await prisma.alertChannel.updateMany({
+          where: { id: row.channelId, organizationId, verifiedAt: null },
+          data: { verifiedAt: new Date() },
+        });
+      }
+
+      return {
+        deliveryId: row.id,
+        state,
+        error: state === "failed" ? row.lastError : null,
+        providerMessageId: row.providerMessageId,
+        attempts: row.attempts,
+        queuedAt: row.createdAt,
+        sentAt: row.sentAt,
+      };
     },
   };
+
+  /**
+   * Record a durable delivery row, then enqueue it on the real alert queue.
+   *
+   * Row first, job second — the same ordering the incident dispatcher uses, so
+   * a crash between the two leaves a visible PENDING row rather than a silent
+   * loss. `attempts: 1` because an operator pressing "test" wants one answer,
+   * not five retries spread over minutes.
+   */
+  async function queueTestSend(
+    organizationId: string,
+    channelId: string,
+    actor: AlertChannelActor,
+  ): Promise<TestSendResult> {
+    if (!deps.alertQueue) {
+      throw new AppError(
+        "service_unavailable",
+        "Test sends are unavailable right now because the alert queue is not configured.",
+      );
+    }
+
+    const delivery = await prisma.notificationDelivery.create({
+      data: { organizationId, channelId, incidentId: null, status: "PENDING", attempts: 0 },
+      select: { id: true, createdAt: true },
+    });
+
+    await deps.alertQueue.add(
+      ALERT_TEST_JOB_NAME,
+      {
+        deliveryId: delivery.id,
+        incidentId: null,
+        channelId,
+        organizationId,
+        kind: "opened" as const,
+      },
+      { attempts: 1 },
+    );
+
+    await auditLogs.log({
+      organizationId,
+      actorId: actor.userId,
+      actorType: actor.actorType,
+      action: "alert_channel.test_queued",
+      resourceType: "alertChannel",
+      resourceId: channelId,
+      metadata: { deliveryId: delivery.id },
+    });
+
+    return { outcome: "queued", deliveryId: delivery.id, queuedAt: delivery.createdAt };
+  }
 }
+
+/**
+ * NotificationDelivery status → the four states a test send is shown as.
+ * Keyed by the enum (not `string`) so adding a status is a compile error here
+ * rather than an `undefined` state in the UI.
+ */
+const TEST_STATE_BY_STATUS: Record<NotificationStatus, TestSendState> = {
+  PENDING: "queued",
+  SENDING: "sending",
+  // Both mean "the provider took it". DELIVERED additionally implies provider
+  // feedback confirmed handoff, which nothing observes yet — so for display
+  // purposes they collapse, and neither is shown as "received".
+  SENT: "accepted",
+  DELIVERED: "accepted",
+  FAILED: "failed",
+  BOUNCED: "failed",
+};

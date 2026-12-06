@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { BellRing, Edit, Plus, Power, PowerOff, Send, Trash2 } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
@@ -32,7 +32,10 @@ import {
   isIntegrationBacked,
   canTestChannel,
   useTestAlertChannel,
+  useTestSendStatus,
+  testSendLabel,
   UNDELIVERABLE_TYPES,
+  OFFERED_CHANNEL_TYPES,
   type AlertChannelType,
   type AlertChannelItem,
 } from "@/lib/alert-channels";
@@ -40,8 +43,9 @@ import { formatDateTime } from "@/lib/format";
 import { useChatIntegrations, useWebhookIntegrations } from "@/lib/integrations";
 import type { ChatIntegration, WebhookIntegration } from "@/lib/integrations";
 
-// Channel types shown in the create form (excludes enterprise-only ones for now)
-const CHANNEL_TYPES: AlertChannelType[] = ["EMAIL", "SMS", "VOICE", "SLACK", "DISCORD", "WEBHOOK"];
+// Offered types live in lib/alert-channels.ts so a unit test can assert they
+// never include a type the worker cannot deliver.
+const CHANNEL_TYPES = OFFERED_CHANNEL_TYPES;
 
 // ─── Create / Edit Modal ──────────────────────────────────────────────────────
 
@@ -270,6 +274,13 @@ export default function AlertChannelsPage() {
   // Track which row's toggle is busy so only that row shows a spinner
   const [busyToggleId, setBusyToggleId] = useState<string | null>(null);
   const [busyTestId, setBusyTestId] = useState<string | null>(null);
+  // One test tracked at a time: the operator pressed one button, and polling
+  // several channels at once would only add noise.
+  const [activeTest, setActiveTest] = useState<{
+    channelId: string;
+    deliveryId: string;
+    queuedAt: number;
+  } | null>(null);
 
   const allChannels: AlertChannelItem[] = data?.items ?? [];
 
@@ -306,9 +317,21 @@ export default function AlertChannelsPage() {
 
   async function onTest(channel: AlertChannelItem) {
     setBusyTestId(channel.id);
+    setActiveTest(null);
     try {
-      await testChannel.mutateAsync(channel.id);
-      toast(`Test message delivered to "${channel.name}".`, "success");
+      const result = await testChannel.mutateAsync(channel.id);
+      if (result.outcome === "queued") {
+        // EMAIL/WEBHOOK travel the real alert queue, so the provider has not
+        // answered yet. Hand off to the poller rather than claiming success.
+        setActiveTest({
+          channelId: channel.id,
+          deliveryId: result.deliveryId,
+          queuedAt: Date.parse(result.queuedAt),
+        });
+        toast(`Test queued for "${channel.name}".`, "success");
+      } else {
+        toast(`Test message accepted for "${channel.name}".`, "success");
+      }
     } catch (err) {
       // The API returns the provider's own rejection text — show it verbatim
       // rather than a generic failure, since the fix depends on which it is.
@@ -402,6 +425,14 @@ export default function AlertChannelsPage() {
                         <span className="font-medium text-text">{channel.name}</span>
                         {undeliverable && (
                           <span className="ml-2 text-xs text-down">(cannot deliver)</span>
+                        )}
+                        {activeTest?.channelId === channel.id && (
+                          <TestSendIndicator
+                            orgId={orgId ?? ""}
+                            channelId={channel.id}
+                            deliveryId={activeTest.deliveryId}
+                            queuedAt={activeTest.queuedAt}
+                          />
                         )}
                       </td>
                       <td className="px-4 py-3">
@@ -498,6 +529,51 @@ export default function AlertChannelsPage() {
         onConfirm={onDelete}
         onCancel={() => setToDelete(null)}
       />
+    </div>
+  );
+}
+
+// ─── Queued test-send indicator ───────────────────────────────────────────────
+
+/**
+ * Polls one queued test send and reports what actually happened.
+ *
+ * A separate component so the hook is mounted only while a test is in flight —
+ * the table body cannot call hooks per row conditionally. Shows "Delayed" once
+ * a test has sat in the queue too long, which is the signal that the delivery
+ * worker is not running: a real alert would be stuck in exactly the same way.
+ */
+function TestSendIndicator({
+  orgId,
+  channelId,
+  deliveryId,
+  queuedAt,
+}: {
+  orgId: string;
+  channelId: string;
+  deliveryId: string;
+  queuedAt: number;
+}) {
+  const status = useTestSendStatus(orgId, channelId, deliveryId);
+  const state = status.data?.state;
+  // Re-render on a timer so "Queued" can age into "Delayed" without a new poll.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (state === "accepted" || state === "failed") return;
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [state]);
+
+  const view = testSendLabel(status.data, now, queuedAt);
+  return (
+    <div className="mt-1.5 flex flex-col gap-1">
+      <div className="flex items-center gap-2">
+        <Badge tone={view.tone}>{view.label}</Badge>
+        {status.data?.attempts ? (
+          <span className="text-xs text-muted">attempt {status.data.attempts}</span>
+        ) : null}
+      </div>
+      {view.detail && <p className="max-w-md text-xs text-muted">{view.detail}</p>}
     </div>
   );
 }
