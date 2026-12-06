@@ -36,7 +36,7 @@ import {
   msTeamsAlertTransport,
   slackAlertTransport,
   telegramAlertTransport,
-  webhookTransport,
+  webhookAlertTransport,
   INTEGRATION_QUEUE_NAME,
   type AlertJobData,
   type CheckJobData,
@@ -207,7 +207,7 @@ if (env.MONITORING_ENABLED) {
       // delivery with a real error rather than reporting a phantom success —
       // see createAlertProcessor for why there is no catch-all fallback.
       transports: {
-        WEBHOOK: webhookTransport,
+        WEBHOOK: webhookAlertTransport({ prisma, webUrl: env.WEB_URL }),
         EMAIL: emailAlertTransport(sender, env.WEB_URL),
         SLACK: slackAlertTransport({ prisma, webUrl: env.WEB_URL }),
         DISCORD: discordAlertTransport({ prisma, webUrl: env.WEB_URL }),
