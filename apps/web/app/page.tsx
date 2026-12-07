@@ -56,14 +56,13 @@ export default function LandingPage() {
       <header className={styles.header}>
         <div className={styles.bar}>
           <Link href="/" className={styles.brand}>
-            <span className={styles.mark} aria-hidden="true">
-              <Activity size={23} strokeWidth={2.6} />
-            </span>
+            <span className={styles.symbol} aria-hidden="true"><i /><i /><i /></span>
             UptimeFlow
           </Link>
           <nav className={styles.nav} aria-label="Product">
-            <a href="#features">Features</a>
-            <a href="#regions">Probe regions</a>
+            <a href="#features">Platform</a>
+            <a href="#regions">Probe network</a>
+            <a href="#status-pages">Status pages</a>
           </nav>
           <div className={styles.actions}>
             <Link href="/sign-in" className={styles.signin}>Sign in</Link>
@@ -163,7 +162,8 @@ export default function LandingPage() {
               return (
                 <div
                   key={feat.title}
-                  className="flex flex-col gap-3 rounded-lg border border-line-soft bg-panel p-6 shadow-sm transition-colors hover:border-brand/40"
+                  id={feat.icon === LayoutPanelTop ? "status-pages" : undefined}
+                  className="scroll-mt-36 flex flex-col gap-3 rounded-lg border border-line-soft bg-panel p-6 shadow-sm transition-colors hover:border-brand/40"
                 >
                   <div className="grid size-10 place-items-center rounded-md border border-brand/30 bg-brand/10 text-brand">
                     <Icon className="size-5" />
