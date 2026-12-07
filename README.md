@@ -146,9 +146,3 @@ for one workspace.
   loader flag depending on instrumentation versions; see
   `docs/deployment.md`.
 
-## Roadmap
-
-Phase 1 ✅ Auth & Organizations · Phase 2 Monitors & engine · Phase 3
-Global probe network · Phase 4 Incidents · Phase 5 Alerting & voice · Phase 6
-On-call · Phase 7 Status pages · Phase 8 Analytics · Phase 9 Billing,
-developer platform, enterprise SSO.
