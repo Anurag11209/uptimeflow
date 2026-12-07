@@ -1,5 +1,6 @@
 import express, { Router, type Express } from "express";
 import { toNodeHandler } from "better-auth/node";
+import { withCloneableRequest } from "./middleware/cloneable-auth-request.js";
 import type { PrismaClient } from "@backend-uptime/db";
 import type { AlertEnqueuer } from "@backend-uptime/monitoring";
 import type { AuthHandler, GetSession } from "./context.js";
@@ -214,7 +215,11 @@ export function createServer(deps: ServerDeps): Express {
   // Better Auth owns /api/auth/* and parses its own request bodies.
   // It MUST be mounted before express.json() — a consumed body stream
   // breaks Better Auth's handler.
-  app.all("/api/auth/{*any}", toNodeHandler(deps.authHandler));
+  //
+  // withCloneableRequest buffers the body so Better Auth's sign-up route can
+  // clone the request twice without the second clone throwing "unusable",
+  // which silently cost the verification email. See the module for the detail.
+  app.all("/api/auth/{*any}", toNodeHandler(withCloneableRequest(deps.authHandler)));
 
   // Stripe webhook also needs the raw body for signature verification, so it
   // too is mounted before express.json() (it brings its own raw() parser).
