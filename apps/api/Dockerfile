@@ -9,11 +9,11 @@ RUN corepack enable
 # ---- Build stage: install workspace deps, generate Prisma client, compile ----
 FROM base AS builder
 WORKDIR /repo
-COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* .npmrc ./
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml .npmrc ./
 COPY turbo.json ./
 COPY packages ./packages
 COPY apps/api ./apps/api
-RUN pnpm install --no-frozen-lockfile
+RUN pnpm install --frozen-lockfile
 RUN pnpm --filter @backend-uptime/db run generate
 RUN pnpm exec turbo run build --filter=@backend-uptime/api...
 
