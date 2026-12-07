@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { Alert } from "@/components/ui/alert";
@@ -17,6 +17,11 @@ export default function SignInPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+
+  // Set when a submission landed on /sign-in/unsupported, i.e. the form was
+  // submitted before this handler existed. Read during the server render too,
+  // so the explanation is in the HTML for a reader with no JavaScript at all.
+  const bouncedWithoutJs = useSearchParams().get("js") === "required";
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -67,8 +72,39 @@ export default function SignInPage() {
         </>
       }
     >
-      <form onSubmit={onSubmit} className="space-y-5" noValidate>
+      {/*
+        method and action are what stop a pre-hydration submit from putting the
+        password in a URL. With neither, the HTML default is GET to the current
+        page, which serialises every field — including the password of an
+        existing account — into the query string, the address bar, history and
+        the access log. onSubmit calls preventDefault, so once hydrated these
+        attributes are never used; they exist for the window before that, and
+        for JavaScript being off.
+      */}
+      <form
+        onSubmit={onSubmit}
+        method="post"
+        action="/sign-in/unsupported"
+        className="space-y-5"
+        noValidate
+      >
         {error ? <Alert tone="error">{error}</Alert> : null}
+
+        {bouncedWithoutJs ? (
+          <Alert tone="error">
+            We could not sign you in because this page&apos;s scripts did not
+            load. Your password was not submitted. Enable JavaScript, or reload
+            the page and try again.
+          </Alert>
+        ) : null}
+
+        <noscript>
+          <Alert tone="error">
+            Signing in needs JavaScript, which is turned off in this browser.
+            Turn it on and reload this page — submitting the form as it stands
+            will not sign you in.
+          </Alert>
+        </noscript>
 
         <div className="space-y-2">
           <Label htmlFor="email">Email</Label>

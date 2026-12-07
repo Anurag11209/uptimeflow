@@ -94,6 +94,79 @@ jobs:
       - name: Build
         run: pnpm build
 
+  browser:
+    name: Browser regressions (production build)
+    # Pinned, not `ubuntu-latest`. The runner image rolled to Ubuntu 26.04,
+    # which Playwright 1.56 refuses outright — "ERROR: Playwright does not
+    # support chromium on ubuntu26.04-x64" — so the job died in the browser
+    # install. Pinning ties the OS to the Playwright version in the lockfile:
+    # the next image roll cannot break this job, and a Playwright bump that
+    # needs a newer OS has to change this line deliberately.
+    runs-on: ubuntu-24.04
+
+    # Separate from `verify` on purpose. These specs need a production `next
+    # build` and a real browser, and they are the only tests that can catch the
+    # two faults they cover: a CSP nonce that never reaches build-time HTML, and
+    # a password form that falls back to a GET before hydration. Neither is
+    # reproducible under `next dev` or in jsdom, so a unit test cannot stand in.
+    # Kept out of `verify` so a browser-only failure is legible at a glance and
+    # does not lengthen the critical path for every other check.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The web build imports the generated Prisma types through the workspace.
+      # No database is needed: `generate` reads schema.prisma, and the specs
+      # stub the API rather than talking to it.
+      - name: Generate Prisma client
+        run: pnpm db:generate
+
+      # Cache keyed on the pinned @playwright/test version in the lockfile, so a
+      # version bump fetches a matching browser instead of reusing a stale one —
+      # a mismatch there fails with a confusing "Connection closed" rather than
+      # a clear error.
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install Chromium
+        run: pnpm --filter @backend-uptime/web exec playwright install --with-deps chromium
+
+      # The same production build the deploy image runs. playwright.config.ts
+      # detects CI and only starts the server, rather than building again.
+      - name: Build (production)
+        run: pnpm build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:4000
+
+      - name: Signup and sign-in browser regressions
+        run: pnpm --filter @backend-uptime/web test:e2e
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failures
+          path: |
+            apps/web/test-results/
+            apps/web/playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
+
   terraform:
     name: Terraform validate
     runs-on: ubuntu-latest

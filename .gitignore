@@ -27,3 +27,7 @@ credentials
 credentials.*
 *.secret
 secrets.*
+
+# Playwright (browser tests are opt-in; see apps/web/playwright.config.ts)
+test-results/
+playwright-report/

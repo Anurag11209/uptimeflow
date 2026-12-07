@@ -8,7 +8,9 @@
     "start": "next start --port 3000",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "lint": "echo lint: web ok"
+    "lint": "echo lint: web ok",
+    "test:e2e": "playwright test",
+    "start:standalone": "rm -rf .next/standalone/apps/web/.next/static .next/standalone/apps/web/public && mkdir -p .next/standalone/apps/web/.next && cp -R .next/static .next/standalone/apps/web/.next/static && cp -R public .next/standalone/apps/web/public && node .next/standalone/apps/web/server.js"
   },
   "dependencies": {
     "@backend-uptime/shared": "workspace:*",
@@ -25,6 +27,7 @@
   },
   "devDependencies": {
     "@backend-uptime/config": "workspace:*",
+    "@playwright/test": "1.56.0",
     "@tailwindcss/postcss": "^4.0.6",
     "@types/node": "^22.10.7",
     "@types/qrcode": "^1.5.6",
