@@ -19,6 +19,7 @@ import {
 } from "@/lib/monitors";
 import { formStateFromMonitor } from "@/lib/monitor-form";
 import { hasPermission } from "@backend-uptime/shared";
+import { NoJsBounce } from "@/components/settings/no-js-bounce";
 
 export default function EditMonitorPage() {
   const router = useRouter();
@@ -69,6 +70,7 @@ export default function EditMonitorPage() {
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6">
+      <NoJsBounce what="Editing a monitor" />
       <div>
         <Link
           href={`/dashboard/monitors/${id}`}
@@ -83,6 +85,7 @@ export default function EditMonitorPage() {
       </div>
 
       <MonitorForm
+        fallbackAction={`/dashboard/monitors/${id}/edit/unsupported`}
         initial={formStateFromMonitor(monitor.data)}
         channels={channels.data?.items ?? []}
         policies={policies.data?.items ?? []}

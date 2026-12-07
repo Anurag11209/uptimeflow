@@ -26,6 +26,12 @@ const VISIBILITY_LABEL: Record<StatusPageVisibility, string> = {
 };
 
 export interface StatusPageFormProps {
+  /**
+   * Where the form posts if it is submitted before handleSubmit is attached.
+   * Supplied by the host page because this form is rendered on more than one
+   * route, and the fallback has to send the user back to the one they were on.
+   */
+  fallbackAction: string;
   initial: StatusPageFormState;
   /** When true, the slug field auto-fills from the name until the user edits it. */
   autoSlug?: boolean;
@@ -86,6 +92,7 @@ function Section({
 }
 
 export function StatusPageForm({
+  fallbackAction,
   initial,
   autoSlug = false,
   submitLabel,
@@ -133,7 +140,16 @@ export function StatusPageForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-6" noValidate>
+    <form
+      onSubmit={handleSubmit}
+      // Without method and action the HTML default is GET to the current
+      // page. Shared by the new page and the settings tab, so the host supplies the path.
+      // onSubmit calls preventDefault, so once hydrated these are unused.
+      method="post"
+      action={fallbackAction}
+      className="flex flex-col gap-6"
+      noValidate
+    >
       <Section title="Basics" description="Identify your status page.">
         <Field label="Name" htmlFor="name" error={errors.name}>
           <Input

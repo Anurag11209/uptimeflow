@@ -39,6 +39,12 @@ import { formatInterval } from "@/lib/monitors";
 const HTTP_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as const;
 
 export interface MonitorFormProps {
+  /**
+   * Where the form posts if it is submitted before handleSubmit is attached.
+   * Supplied by the host page because this form is rendered on more than one
+   * route, and the fallback has to send the user back to the one they were on.
+   */
+  fallbackAction: string;
   initial: MonitorFormState;
   channels: AlertChannelItem[];
   policies: EscalationPolicyItem[];
@@ -99,6 +105,7 @@ function Section({
 }
 
 export function MonitorForm({
+  fallbackAction,
   initial,
   channels,
   policies,
@@ -152,7 +159,16 @@ export function MonitorForm({
   const isHeartbeat = typeIsHeartbeat(state.type);
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-6" noValidate>
+    <form
+      onSubmit={handleSubmit}
+      // Without method and action the HTML default is GET to the current
+      // page. Shared by the new and edit pages, so the host supplies the path to return to.
+      // onSubmit calls preventDefault, so once hydrated these are unused.
+      method="post"
+      action={fallbackAction}
+      className="flex flex-col gap-6"
+      noValidate
+    >
       <Section title="Basics">
         <Field label="Monitor name" htmlFor="name" error={errors.name}>
           <Input

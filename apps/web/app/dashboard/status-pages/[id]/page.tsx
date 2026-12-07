@@ -17,6 +17,7 @@ import { useStatusPage, visibilityMeta } from "@/lib/status-pages";
 import { useSetBreadcrumbLabel } from "@/components/breadcrumb-context";
 import { cn } from "@/lib/utils";
 import { hasPermission } from "@backend-uptime/shared";
+import { NoJsBounce } from "@/components/settings/no-js-bounce";
 
 const TABS = [
   "Overview",
@@ -47,7 +48,7 @@ export default function StatusPageDetail({ params }: { params: Promise<{ id: str
   if (orgPending || (isPending && canRead)) {
     return (
       <div className="flex flex-col gap-6">
-        <Skeleton className="h-8 w-64" />
+          <Skeleton className="h-8 w-64" />
         <Skeleton className="h-10 w-full max-w-xl" />
         <Skeleton className="h-64 w-full" />
       </div>
@@ -79,6 +80,7 @@ export default function StatusPageDetail({ params }: { params: Promise<{ id: str
 
   return (
     <div className="flex flex-col gap-6">
+      <NoJsBounce what="Changing status page settings" />
       <div>
         <ButtonLink href="/dashboard/status-pages" variant="ghost" size="sm" className="mb-2 -ml-2">
           <ArrowLeft className="size-4" /> Status pages

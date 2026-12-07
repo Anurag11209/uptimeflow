@@ -68,6 +68,8 @@ interface FormTag {
   line: number;
   hasMethod: boolean;
   hasAction: boolean;
+  /** action="" or action="." — passes a method+action check but still posts to the page. */
+  actionIsSelf: boolean;
 }
 
 /** Every <form> in the app whose body matches `wanted`. */
@@ -94,6 +96,7 @@ function formsWith(wanted: RegExp): FormTag[] {
           line: src.slice(0, match.index).split("\n").length,
           hasMethod: match[0].includes("method="),
           hasAction: match[0].includes("action="),
+          actionIsSelf: /action=(?:""|"\.")/.test(match[0]),
         });
       }
     }
@@ -106,6 +109,14 @@ function formsWith(wanted: RegExp): FormTag[] {
 
 const passwordForms = () => formsWith(HAS_PASSWORD_FIELD);
 const sensitiveForms = () => formsWith(HAS_SENSITIVE_FIELD);
+/**
+ * Every form, sensitive or not. An empty pattern matches any body.
+ *
+ * This is the assertion the earlier PRs could not make: they could only ask
+ * "does any form carrying a password, address or code submit as GET", which
+ * needs a judgement about every future form. The rule below needs none.
+ */
+const allForms = () => formsWith(/(?:)/);
 
 describe("no password form may submit as GET", () => {
   const forms = passwordForms();
@@ -279,6 +290,15 @@ describe("the fallback routes", () => {
         "settings/organization",
         await import("@/app/dashboard/settings/organization/unsupported/route"),
       ],
+      ["create-organization", await import("@/app/create-organization/unsupported/route")],
+      ["maintenance", await import("@/app/dashboard/maintenance/unsupported/route")],
+      ["settings/domains", await import("@/app/dashboard/settings/domains/unsupported/route")],
+      [
+        "settings/integrations",
+        await import("@/app/dashboard/settings/integrations/unsupported/route"),
+      ],
+      ["monitors/new", await import("@/app/dashboard/monitors/new/unsupported/route")],
+      ["status-pages/new", await import("@/app/dashboard/status-pages/new/unsupported/route")],
     ] as const;
     const handlers = mods.flatMap(([name, m]) => [
       [`${name} POST`, m.POST],
@@ -286,7 +306,7 @@ describe("the fallback routes", () => {
     ] as const);
     // Every fallback route in the app, so a new one cannot be added without
     // this property going unchecked.
-    expect(handlers).toHaveLength(18);
+    expect(handlers).toHaveLength(30);
 
     for (const [name, handler] of handlers) {
       expect(handler.length, `${name} accepts an argument`).toBe(0);
@@ -420,5 +440,115 @@ describe("the status-page fallback route", () => {
     expect(isCustomHostCandidate("status.acme.com", "/status/acme/unsupported", ["app.test"])).toBe(
       false,
     );
+  });
+});
+
+/**
+ * The rule, finally stated without an exception for "not sensitive enough".
+ *
+ * Every earlier version of this file asked a narrower question — first about
+ * passwords, then about passwords, addresses and codes — and each needed a
+ * judgement about every new form. Two of the last eight were judgements I got
+ * wrong in both directions: the organization form's `billingContact` holds a
+ * person's email address, which my sensitive-field pattern missed, and the
+ * monitor form's `name` is a server label, which it matched. Neither mistake is
+ * possible against the rule below.
+ */
+describe("no form in the app may submit as GET", () => {
+  const forms = allForms();
+
+  it("finds every form (guards the scanner itself)", () => {
+    // If the directory walk breaks, the invariant below passes vacuously.
+    expect(forms.length).toBeGreaterThanOrEqual(22);
+  });
+
+  it("gives every one an explicit method and action — zero exceptions", () => {
+    const unsafe = forms
+      .filter((f) => !(f.hasMethod && f.hasAction))
+      .map((f) => `${f.file}:${f.line}`);
+    expect(unsafe, `form(s) still submitting as GET: ${unsafe.join(", ")}`).toEqual([]);
+  });
+
+  it("points every action at a fallback route, never back at the page", () => {
+    // action="" and action="." satisfy a method+action check while still
+    // submitting to the current URL, which is the whole bug.
+    const selfPosting = forms.filter((f) => f.actionIsSelf).map((f) => `${f.file}:${f.line}`);
+    expect(selfPosting, `action resolves to the page itself: ${selfPosting.join(", ")}`).toEqual([]);
+  });
+});
+
+describe("the fallback routes on dynamic segments", () => {
+  const ID = "01a24df4-14eb-77c6-950b-820b803856c3";
+  const cases = [
+    {
+      name: "incident comment",
+      mod: () => import("@/app/dashboard/incidents/[id]/unsupported/route"),
+      page: `/dashboard/incidents/${ID}?js=required`,
+      list: "/dashboard/incidents?js=required",
+    },
+    {
+      name: "monitor edit",
+      mod: () => import("@/app/dashboard/monitors/[id]/edit/unsupported/route"),
+      page: `/dashboard/monitors/${ID}/edit?js=required`,
+      list: "/dashboard/monitors?js=required",
+    },
+    {
+      name: "status page settings",
+      mod: () => import("@/app/dashboard/status-pages/[id]/unsupported/route"),
+      page: `/dashboard/status-pages/${ID}?js=required`,
+      list: "/dashboard/status-pages?js=required",
+    },
+  ] as const;
+
+  it("return the user to the record they were editing", async () => {
+    for (const c of cases) {
+      const { POST } = await c.mod();
+      const res = await POST(undefined as unknown as Request, {
+        params: Promise.resolve({ id: ID }),
+      });
+      expect(res.status, c.name).toBe(303);
+      expect(res.headers.get("location"), c.name).toBe(c.page);
+    }
+  });
+
+  it("never touch the request, so nothing submitted can reach a log", async () => {
+    // Passing `undefined` as the request proves it: reading any property would
+    // throw. These handlers take params and nothing else.
+    for (const c of cases) {
+      const { POST, GET } = await c.mod();
+      for (const [label, handler] of [
+        ["POST", POST],
+        ["GET", GET],
+      ] as const) {
+        const res = await handler(undefined as unknown as Request, {
+          params: Promise.resolve({ id: ID }),
+        });
+        expect(res.status, `${c.name} ${label}`).toBe(303);
+      }
+    }
+  });
+
+  it("fall back to the list rather than echoing an unrecognisable id", async () => {
+    for (const c of cases) {
+      const { POST } = await c.mod();
+      for (const hostile of ["../../etc/passwd", "https://evil.test", "//evil.test", "", "x\r\nLocation: https://evil.test"]) {
+        const res = await POST(undefined as unknown as Request, {
+          params: Promise.resolve({ id: hostile }),
+        });
+        expect(res.headers.get("location"), `${c.name} <- ${JSON.stringify(hostile)}`).toBe(c.list);
+      }
+    }
+  });
+
+  it("always emit a relative, same-origin Location", async () => {
+    for (const c of cases) {
+      const { POST } = await c.mod();
+      const res = await POST(undefined as unknown as Request, {
+        params: Promise.resolve({ id: ID }),
+      });
+      const loc = res.headers.get("location")!;
+      expect(loc.startsWith("/"), c.name).toBe(true);
+      expect(loc.startsWith("//"), `${c.name} is protocol-relative`).toBe(false);
+    }
   });
 });

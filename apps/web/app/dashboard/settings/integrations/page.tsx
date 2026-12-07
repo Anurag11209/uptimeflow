@@ -22,6 +22,7 @@ import {
   type WebhookIntegration,
 } from "@/lib/integrations";
 import { hasPermission } from "@backend-uptime/shared";
+import { NoJsBounce } from "@/components/settings/no-js-bounce";
 
 export default function IntegrationsPage() {
   const { data: activeOrg, isPending } = useActiveOrg();
@@ -41,6 +42,7 @@ export default function IntegrationsPage() {
 
   return (
     <div className="flex flex-col gap-8">
+      <NoJsBounce what="Connecting an integration or webhook" />
       <header>
         <h1 className="font-[family-name:var(--font-display)] text-xl font-semibold text-text">Integrations</h1>
         <p className="mt-1 text-sm text-muted">
@@ -186,7 +188,15 @@ function ChatSection({
       )}
 
       {canManage ? (
-        <form onSubmit={onCreate} className="mt-4 flex flex-col gap-3 border-t border-line-soft pt-4">
+        <form
+          onSubmit={onCreate}
+          // Without method and action the HTML default is GET to the current
+          // page. A half-created integration is the state in which someone retries and ends up with two.
+          // onSubmit calls preventDefault, so once hydrated these are unused.
+          method="post"
+          action="/dashboard/settings/integrations/unsupported"
+          className="mt-4 flex flex-col gap-3 border-t border-line-soft pt-4"
+        >
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`${provider}-name`}>Name</Label>
@@ -317,7 +327,15 @@ function WebhookSection({
       )}
 
       {canManage ? (
-        <form onSubmit={onCreate} className="mt-4 flex flex-col gap-3 border-t border-line-soft pt-4">
+        <form
+          onSubmit={onCreate}
+          // Without method and action the HTML default is GET to the current
+          // page. A half-created integration is the state in which someone retries and ends up with two.
+          // onSubmit calls preventDefault, so once hydrated these are unused.
+          method="post"
+          action="/dashboard/settings/integrations/unsupported"
+          className="mt-4 flex flex-col gap-3 border-t border-line-soft pt-4"
+        >
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="wh-name">Name</Label>

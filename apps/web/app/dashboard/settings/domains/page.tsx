@@ -15,6 +15,7 @@ import { ApiError } from "@/lib/api";
 import { useActiveOrg } from "@/lib/queries";
 import { useStatusPages } from "@/lib/status-pages";
 import { hasPermission, isValidDomain } from "@backend-uptime/shared";
+import { NoJsBounce } from "@/components/settings/no-js-bounce";
 import {
   addCustomDomain,
   removeCustomDomain,
@@ -119,6 +120,7 @@ export default function CustomDomainsPage() {
 
   return (
     <div className="flex flex-col gap-8">
+      <NoJsBounce what="Adding a custom domain" />
       <header>
         <h1 className="font-[family-name:var(--font-display)] text-xl font-semibold text-text">Custom domains</h1>
         <p className="mt-1 text-sm text-muted">
@@ -155,7 +157,15 @@ export default function CustomDomainsPage() {
         )}
 
         {canManage ? (
-          <form onSubmit={onAdd} className="mt-4 flex flex-col gap-3 border-t border-line-soft pt-4">
+          <form
+            onSubmit={onAdd}
+            // Without method and action the HTML default is GET to the current
+            // page. A hostname is public by definition; this is for consistency, so the rule is checkable.
+            // onSubmit calls preventDefault, so once hydrated these are unused.
+            method="post"
+            action="/dashboard/settings/domains/unsupported"
+            className="mt-4 flex flex-col gap-3 border-t border-line-soft pt-4"
+          >
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="cd-domain">Domain</Label>

@@ -34,6 +34,7 @@ import {
 } from "@/lib/incidents";
 import { useSetBreadcrumbLabel } from "@/components/breadcrumb-context";
 import { hasPermission } from "@backend-uptime/shared";
+import { NoJsBounce } from "@/components/settings/no-js-bounce";
 
 // Code-split the SVG chart into its own chunk — it's only needed on this page.
 const LineChart = dynamic(() => import("@/components/charts/line-chart").then((m) => m.LineChart), {
@@ -78,7 +79,7 @@ export default function IncidentDetailPage() {
   if (incident.error || !incident.data) {
     return (
       <div className="flex flex-col gap-4">
-        <BackLink />
+          <BackLink />
         <Alert tone="error">
           {incident.error instanceof ApiError ? incident.error.message : "Incident not found."}
         </Alert>
@@ -91,6 +92,7 @@ export default function IncidentDetailPage() {
 
   return (
     <div className="flex flex-col gap-6">
+      <NoJsBounce what="Posting an incident update" />
       <BackLink />
 
       <header className="flex flex-wrap items-start justify-between gap-4">

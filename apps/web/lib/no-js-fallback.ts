@@ -32,3 +32,18 @@ import { NextResponse } from "next/server";
 export function seeOther(path: string): NextResponse {
   return new NextResponse(null, { status: 303, headers: { location: path } });
 }
+
+/**
+ * Record ids as they appear in our routes — Prisma uuid/v7 columns.
+ *
+ * The fallback routes on dynamic segments have to put the id back into the
+ * Location so the user returns to the page they were on. Guarding it keeps the
+ * target a fixed shape: the Location is a literal path with one validated
+ * segment spliced in, so it cannot become protocol-relative, escape upwards, or
+ * carry a header separator however the segment arrives.
+ */
+const RECORD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isRecordId(value: string): boolean {
+  return RECORD_ID.test(value);
+}

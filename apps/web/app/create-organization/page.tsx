@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authClient } from "@/lib/auth-client";
 import { slugify } from "@/lib/slug";
+import { NoJsBounce } from "@/components/settings/no-js-bounce";
 
 export default function CreateOrganizationPage() {
   const router = useRouter();
@@ -64,7 +65,17 @@ export default function CreateOrganizationPage() {
       title="Create your organization"
       subtitle="Organizations own monitors, status pages, billing, and team access. You'll be the owner."
     >
-      <form onSubmit={onSubmit} className="space-y-5" noValidate>
+      <NoJsBounce what="Creating an organization" />
+      <form
+        onSubmit={onSubmit}
+        // Without method and action the HTML default is GET to the current
+        // page. Nothing sensitive in the fields, but the submit discarded them and left a brand-new user on a form that looked broken.
+        // onSubmit calls preventDefault, so once hydrated these are unused.
+        method="post"
+        action="/create-organization/unsupported"
+        className="space-y-5"
+        noValidate
+      >
         {error ? <Alert tone="error">{error}</Alert> : null}
 
         <div className="space-y-2">

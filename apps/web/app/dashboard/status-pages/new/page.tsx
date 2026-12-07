@@ -54,6 +54,7 @@ export default function NewStatusPage() {
       </div>
 
       <StatusPageForm
+        fallbackAction="/dashboard/status-pages/new/unsupported"
         initial={defaultStatusPageForm()}
         autoSlug
         submitLabel="Create status page"
