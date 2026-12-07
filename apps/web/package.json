@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "echo lint: web ok",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "start:standalone": "rm -rf .next/standalone/apps/web/.next/static .next/standalone/apps/web/public && mkdir -p .next/standalone/apps/web/.next && cp -R .next/static .next/standalone/apps/web/.next/static && cp -R public .next/standalone/apps/web/public && node .next/standalone/apps/web/server.js"
   },
   "dependencies": {
     "@backend-uptime/shared": "workspace:*",
