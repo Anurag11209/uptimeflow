@@ -1,7 +1,9 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Alert } from "@/components/ui/alert";
+import { NoJsFallbackNotice } from "@/components/settings/no-js-notice";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -49,6 +51,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 export default function ProfilePage() {
+  // Set when a submission landed on this page's /unsupported fallback, i.e.
+  // a form was submitted before its handler was attached.
+  const bouncedWithoutJs = useSearchParams().get("js") === "required";
+
   const { data: session, isPending, refetch } = useSession();
   const { toast } = useToast();
 
@@ -212,7 +218,17 @@ export default function ProfilePage() {
         </Section>
       </form>
 
-      <form onSubmit={onChangePassword}>
+      <NoJsFallbackNotice bounced={bouncedWithoutJs} what="Changing your password or email address" />
+
+      <form
+        onSubmit={onChangePassword}
+        // Without method and action the HTML default is GET to the current
+        // page, which serialises the current and new passwords into the query string, the address
+        // bar, history and the access log. onSubmit calls preventDefault, so
+        // once hydrated these are never used; they cover the window before.
+        method="post"
+        action="/dashboard/settings/profile/unsupported"
+      >
         <Section title="Password">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Current password" htmlFor="current-password">

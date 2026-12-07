@@ -64,23 +64,6 @@ function passwordForms(): FormTag[] {
   return found.sort((a, b) => `${a.file}:${a.line}`.localeCompare(`${b.file}:${b.line}`));
 }
 
-/**
- * Password forms that still submit as GET when unhydrated.
- *
- * Deliberately an exact list rather than a skipped check, so this test is a
- * tripwire in both directions: adding a new password form without
- * `method`/`action` fails here immediately, and fixing one of these fails too,
- * which is the prompt to delete the line. Not fixed in this change because it
- * covers the two unauthenticated entry points; the rest are tracked for a
- * follow-up and are listed here so the debt is visible rather than forgotten.
- */
-const KNOWN_UNFIXED = [
-  "app/dashboard/settings/profile/page.tsx",   // change password: current + new
-  "app/dashboard/settings/security/page.tsx",  // confirm password to enable 2FA
-  "app/dashboard/settings/security/page.tsx",  // confirm password to disable 2FA
-  "app/reset-password/page.tsx",               // new password + reset token
-];
-
 describe("no password form may submit as GET", () => {
   const forms = passwordForms();
 
@@ -91,19 +74,33 @@ describe("no password form may submit as GET", () => {
     expect(forms.map((f) => f.file)).toContain("app/sign-in/page.tsx");
   });
 
-  it("protects both unauthenticated entry points", () => {
-    for (const page of ["app/sign-up/page.tsx", "app/sign-in/page.tsx"]) {
-      const form = forms.find((f) => f.file === page);
-      expect(form, `${page}: no password form found`).toBeDefined();
-      expect(form!.hasMethod, `${page}:${form!.line} has no method=`).toBe(true);
-      expect(form!.hasAction, `${page}:${form!.line} has no action=`).toBe(true);
+  it("covers every page that asks for a password", () => {
+    // Named explicitly so the scanner cannot pass by failing to find a form it
+    // should have found. These are every route in the app that takes a
+    // password: the two unauthenticated entry points, the reset landing, and
+    // the two settings pages that re-authenticate.
+    const covered = new Set(forms.map((f) => f.file));
+    for (const page of [
+      "app/sign-up/page.tsx",
+      "app/sign-in/page.tsx",
+      "app/reset-password/page.tsx",
+      "app/dashboard/settings/profile/page.tsx",
+      "app/dashboard/settings/security/page.tsx",
+    ]) {
+      expect(covered, `${page}: no password form found`).toContain(page);
     }
   });
 
-  it("has exactly the known outstanding forms, no more", () => {
-    const unfixed = forms.filter((f) => !(f.hasMethod && f.hasAction)).map((f) => f.file);
-    // A new leak shows up as an extra entry; a fix shows up as a missing one.
-    expect(unfixed.sort()).toEqual([...KNOWN_UNFIXED].sort());
+  it("leaves no password form that submits as GET — zero, not a known list", () => {
+    // This replaced a list of documented exceptions. Every password form in the
+    // app now posts to a fallback route instead of falling back to the HTML
+    // default, so the assertion is simply zero: any new password form without
+    // method and action fails here, named and located.
+    const unsafe = forms
+      .filter((f) => !(f.hasMethod && f.hasAction))
+      .map((f) => `${f.file}:${f.line}`);
+
+    expect(unsafe, `password form(s) still submitting as GET: ${unsafe.join(", ")}`).toEqual([]);
   });
 });
 
@@ -186,19 +183,55 @@ describe("the fallback routes", () => {
     expect(got.headers.get("location")).toBe("/sign-in");
   });
 
+  it("send each of the remaining three back to its own page, relatively", async () => {
+    const cases = [
+      ["@/app/reset-password/unsupported/route", "/reset-password?js=required"],
+      ["@/app/dashboard/settings/profile/unsupported/route", "/dashboard/settings/profile?js=required"],
+      ["@/app/dashboard/settings/security/unsupported/route", "/dashboard/settings/security?js=required"],
+    ] as const;
+
+    for (const [mod, target] of cases) {
+      const { POST } = await import(mod);
+      const res = await POST();
+      expect(res.status, `${mod}: not a 303`).toBe(303);
+      expect(res.headers.get("location"), `${mod}: wrong target`).toBe(target);
+      // Relative, for the same reason as sign-in above.
+      expect(res.headers.get("location"), `${mod}: absolute Location`).not.toMatch(/^https?:\/\//);
+    }
+  });
+
+  it("does not carry the reset token onward", async () => {
+    // The /reset-password url carries ?token=<reset token>. The fallback could
+    // echo it back so the user could retry in place, but that writes a
+    // credential into another request line. The page offers the emailed link or
+    // a fresh one instead, so the redirect must stay token-free.
+    const { POST, GET } = await import("@/app/reset-password/unsupported/route");
+    for (const res of [await POST(), await GET()]) {
+      expect(res.headers.get("location")).not.toMatch(/token/i);
+    }
+  });
+
   it("cannot read the submitted credentials, because they never receive them", async () => {
     // Structural, not behavioural: a handler that takes no request has no body
     // to read, so a password cannot reach a log from here however the handler
     // is later edited. It also means there is no redirect target to validate,
     // so these routes cannot become an open redirect.
-    const signIn = await import("@/app/sign-in/unsupported/route");
-    const signUp = await import("@/app/sign-up/unsupported/route");
-    for (const [name, handler] of [
-      ["sign-in POST", signIn.POST],
-      ["sign-in GET", signIn.GET],
-      ["sign-up POST", signUp.POST],
-      ["sign-up GET", signUp.GET],
-    ] as const) {
+    const mods = [
+      ["sign-in", await import("@/app/sign-in/unsupported/route")],
+      ["sign-up", await import("@/app/sign-up/unsupported/route")],
+      ["reset-password", await import("@/app/reset-password/unsupported/route")],
+      ["settings/profile", await import("@/app/dashboard/settings/profile/unsupported/route")],
+      ["settings/security", await import("@/app/dashboard/settings/security/unsupported/route")],
+    ] as const;
+    const handlers = mods.flatMap(([name, m]) => [
+      [`${name} POST`, m.POST],
+      [`${name} GET`, m.GET],
+    ] as const);
+    // Every fallback route in the app, so a new one cannot be added without
+    // this property going unchecked.
+    expect(handlers).toHaveLength(10);
+
+    for (const [name, handler] of handlers) {
       expect(handler.length, `${name} accepts an argument`).toBe(0);
     }
   });
