@@ -1,8 +1,10 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Check, Copy } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
+import { NoJsFallbackNotice } from "@/components/settings/no-js-notice";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -48,6 +50,10 @@ function Field({
 }
 
 export default function OrganizationSettingsPage() {
+  // Set when a submission landed on this page's /unsupported fallback, i.e.
+  // a form was submitted before its handler was attached.
+  const bouncedWithoutJs = useSearchParams().get("js") === "required";
+
   const { data: activeOrg, isPending: orgPending } = useActiveOrg();
   const orgId = activeOrg?.organization.id;
   const role = activeOrg?.role;
@@ -126,7 +132,19 @@ export default function OrganizationSettingsPage() {
   if (!state) return null;
 
   return (
-    <form onSubmit={onSubmit} className="flex max-w-2xl flex-col gap-6" noValidate>
+    <form
+      onSubmit={onSubmit}
+      // Without method and action the HTML default is GET to the current
+      // page, which serialises the billing contact's email address into the
+      // query string, the address bar, history and the access log. onSubmit
+      // calls preventDefault, so once hydrated these are never used.
+      method="post"
+      action="/dashboard/settings/organization/unsupported"
+      className="flex max-w-2xl flex-col gap-6"
+      noValidate
+    >
+      <NoJsFallbackNotice bounced={bouncedWithoutJs} what="Saving organization settings" />
+
       <Card className="p-5">
         <h2 className="mb-4 font-[family-name:var(--font-display)] text-sm font-semibold text-text">
           Profile

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,9 @@ type State =
  */
 export function SubscribeForm({ slug }: { slug: string }) {
   const [email, setEmail] = useState("");
+  // Set when a submission landed on /status/<slug>/unsupported, i.e. the form
+  // was submitted before this handler existed.
+  const bouncedWithoutJs = useSearchParams().get("js") === "required";
   const [state, setState] = useState<State>({ kind: "idle" });
 
   async function onSubmit(event: FormEvent) {
@@ -44,7 +48,34 @@ export function SubscribeForm({ slug }: { slug: string }) {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-3" noValidate>
+    <form
+      onSubmit={onSubmit}
+      // Without method and action the HTML default is GET to the current
+      // page, which serialises a subscriber's email address into the query string,
+      // the address
+      // bar, history and the access log. onSubmit calls preventDefault, so
+      // once hydrated these are never used; they cover the window before.
+      method="post"
+      action={`/status/${slug}/unsupported`}
+      className="flex flex-col gap-3"
+      noValidate
+    >
+      {bouncedWithoutJs ? (
+        <Alert tone="error">
+          We could not sign you up because this page&apos;s scripts did not
+          load. Your address was not submitted. Enable JavaScript, or reload the
+          page and try again.
+        </Alert>
+      ) : null}
+
+      <noscript>
+        <Alert tone="error">
+          Subscribing needs JavaScript, which is turned off in this browser.
+          Turn it on and reload this page — submitting the form as it stands
+          will not subscribe you.
+        </Alert>
+      </noscript>
+
       <div className="flex flex-col gap-2 sm:flex-row">
         <label htmlFor="subscribe-email" className="sr-only">
           Email address

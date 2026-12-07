@@ -23,6 +23,46 @@ const read = (rel: string) => readFileSync(join(webRoot, rel), "utf8");
 
 const HAS_PASSWORD_FIELD = /PasswordInput|type="password"|autoComplete="(current|new)-password"/;
 
+/**
+ * Fields that must never reach a query string. Passwords are the worst case,
+ * but the same GET fallback leaked email addresses and one-time codes:
+ *
+ *     GET /forgot-password?email=<...>
+ *     GET /dashboard/settings/members?email=<...>&role=<...>
+ *     GET /two-factor?code=<...>
+ *
+ * An email address is persistent personal data, and on /forgot-password it is
+ * also an account-enumeration hint for whoever reads the logs. A TOTP code is
+ * single-use and short-lived, but the same field accepts a BACKUP code, which
+ * is neither.
+ *
+ * Deliberately NOT a generic `name=` match: the monitor and status-page forms
+ * have a `name` field holding the label of a monitor or a page, which is org
+ * data rather than anyone's personal information.
+ */
+const HAS_SENSITIVE_FIELD = new RegExp(
+  [
+    HAS_PASSWORD_FIELD.source,
+    'type="email"',
+    'autoComplete="email"',
+    'name="(email|newEmail)"',
+    'autoComplete="one-time-code"',
+    'name="code"',
+  ].join("|"),
+);
+
+/**
+ * Comments are stripped before scanning. app/layout.tsx's doc comment contains
+ * the words "served a complete <form> that vanished", which an unfiltered
+ * scanner counts as a real form with no method and no action — a phantom
+ * failure that cannot be fixed because there is nothing there.
+ */
+function stripComments(src: string): string {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => "\n".repeat((m.match(/\n/g) ?? []).length))
+    .replace(/^[ \t]*\/\/.*$/gm, "");
+}
+
 interface FormTag {
   file: string;
   line: number;
@@ -30,8 +70,8 @@ interface FormTag {
   hasAction: boolean;
 }
 
-/** Every <form> in the app that contains a password field. */
-function passwordForms(): FormTag[] {
+/** Every <form> in the app whose body matches `wanted`. */
+function formsWith(wanted: RegExp): FormTag[] {
   const found: FormTag[] = [];
 
   const walk = (dir: string) => {
@@ -44,11 +84,11 @@ function passwordForms(): FormTag[] {
       }
       if (!entry.endsWith(".tsx")) continue;
 
-      const src = readFileSync(full, "utf8");
+      const src = stripComments(readFileSync(full, "utf8"));
       for (const match of src.matchAll(/<form\b[^>]*>/gs)) {
         const close = src.indexOf("</form>", match.index + match[0].length);
         const body = src.slice(match.index + match[0].length, close === -1 ? undefined : close);
-        if (!HAS_PASSWORD_FIELD.test(body)) continue;
+        if (!wanted.test(body)) continue;
         found.push({
           file: full.slice(webRoot.length),
           line: src.slice(0, match.index).split("\n").length,
@@ -63,6 +103,9 @@ function passwordForms(): FormTag[] {
   walk(join(webRoot, "components"));
   return found.sort((a, b) => `${a.file}:${a.line}`.localeCompare(`${b.file}:${b.line}`));
 }
+
+const passwordForms = () => formsWith(HAS_PASSWORD_FIELD);
+const sensitiveForms = () => formsWith(HAS_SENSITIVE_FIELD);
 
 describe("no password form may submit as GET", () => {
   const forms = passwordForms();
@@ -188,6 +231,13 @@ describe("the fallback routes", () => {
       ["@/app/reset-password/unsupported/route", "/reset-password?js=required"],
       ["@/app/dashboard/settings/profile/unsupported/route", "/dashboard/settings/profile?js=required"],
       ["@/app/dashboard/settings/security/unsupported/route", "/dashboard/settings/security?js=required"],
+      ["@/app/forgot-password/unsupported/route", "/forgot-password?js=required"],
+      ["@/app/two-factor/unsupported/route", "/two-factor?js=required"],
+      ["@/app/dashboard/settings/members/unsupported/route", "/dashboard/settings/members?js=required"],
+      [
+        "@/app/dashboard/settings/organization/unsupported/route",
+        "/dashboard/settings/organization?js=required",
+      ],
     ] as const;
 
     for (const [mod, target] of cases) {
@@ -222,6 +272,13 @@ describe("the fallback routes", () => {
       ["reset-password", await import("@/app/reset-password/unsupported/route")],
       ["settings/profile", await import("@/app/dashboard/settings/profile/unsupported/route")],
       ["settings/security", await import("@/app/dashboard/settings/security/unsupported/route")],
+      ["forgot-password", await import("@/app/forgot-password/unsupported/route")],
+      ["two-factor", await import("@/app/two-factor/unsupported/route")],
+      ["settings/members", await import("@/app/dashboard/settings/members/unsupported/route")],
+      [
+        "settings/organization",
+        await import("@/app/dashboard/settings/organization/unsupported/route"),
+      ],
     ] as const;
     const handlers = mods.flatMap(([name, m]) => [
       [`${name} POST`, m.POST],
@@ -229,10 +286,139 @@ describe("the fallback routes", () => {
     ] as const);
     // Every fallback route in the app, so a new one cannot be added without
     // this property going unchecked.
-    expect(handlers).toHaveLength(10);
+    expect(handlers).toHaveLength(18);
 
     for (const [name, handler] of handlers) {
       expect(handler.length, `${name} accepts an argument`).toBe(0);
     }
+  });
+});
+
+/**
+ * The same GET fallback leaked more than passwords.
+ *
+ * FOUR forms demonstrably leaked. Measured on a production build through a
+ * logging proxy, submitting each form natively:
+ *
+ *     GET /dashboard/settings/profile?image=&name=<REDACTED>
+ *     GET /dashboard/settings/profile?newEmail=<REDACTED>
+ *     GET /dashboard/settings/members?email=<REDACTED>&role=viewer
+ *     GET /dashboard/settings/security?code=<REDACTED>
+ *
+ * The members one leaks a THIRD party's address: someone who has not accepted
+ * an invite and never chose to appear in this organization's logs.
+ *
+ * Four more forms are covered here that did NOT leak — /forgot-password,
+ * /two-factor, the organization settings form and the status-page subscribe
+ * form. Their inputs carry an `id` but no `name`, and form serialisation reads
+ * `name`, so a native submit sent an EMPTY query:
+ *
+ *     GET /forgot-password?                     (measured, nothing serialised)
+ *     GET /two-factor?                          (measured, nothing serialised)
+ *     GET /dashboard/settings/organization      (measured, no query at all)
+ *
+ * They are fixed anyway, and this assertion covers them deliberately, because
+ * the leak is one attribute away: adding `name="email"` to an input is an
+ * ordinary change — for autofill, or for a server action — and it would turn
+ * each of these into the leak above with nothing to warn the author. The
+ * assertion is on the form's markup rather than on today's field attributes, so
+ * it cannot be defeated that way.
+ *
+ * Unhydrated, they also navigated away and silently discarded what the user had
+ * typed, which the fallback replaces with an explanation.
+ */
+describe("no form carrying personal data or a credential may submit as GET", () => {
+  const forms = sensitiveForms();
+
+  it("finds them at all (guards the scanner itself)", () => {
+    // If the scanner silently matched nothing, the assertion below would pass
+    // while every form in the app leaked.
+    expect(forms.length).toBeGreaterThanOrEqual(13);
+  });
+
+  it("covers every page that collects an address, a password or a code", () => {
+    const covered = new Set(forms.map((f) => f.file));
+    for (const page of [
+      "app/sign-up/page.tsx",
+      "app/sign-in/page.tsx",
+      "app/reset-password/page.tsx",
+      "app/forgot-password/page.tsx",
+      "app/two-factor/page.tsx",
+      "app/dashboard/settings/profile/page.tsx",
+      "app/dashboard/settings/security/page.tsx",
+      "app/dashboard/settings/members/page.tsx",
+      "app/dashboard/settings/organization/page.tsx",
+      "app/status/[slug]/subscribe-form.tsx",
+    ]) {
+      expect(covered, `${page}: no sensitive form found`).toContain(page);
+    }
+  });
+
+  it("leaves none of them submitting as GET — zero, not a known list", () => {
+    // Four of these leaked when measured; four are one `name` attribute away.
+    // Both belong here: the invariant is about the markup, not today's fields.
+    const unsafe = forms
+      .filter((f) => !(f.hasMethod && f.hasAction))
+      .map((f) => `${f.file}:${f.line}`);
+
+    expect(unsafe, `form(s) still submitting as GET: ${unsafe.join(", ")}`).toEqual([]);
+  });
+
+  it("ignores a <form> that only appears inside a comment", () => {
+    // app/layout.tsx's doc comment says "served a complete <form> that
+    // vanished". An unfiltered scanner reports that as a real form with no
+    // method and no action — a failure nobody can fix.
+    expect(stripComments(read("app/layout.tsx"))).not.toContain("<form");
+    expect(read("app/layout.tsx")).toContain("<form");
+  });
+});
+
+/**
+ * The status-page fallback is the only one on a dynamic segment, so it is the
+ * only one that takes arguments: it has to know which status page to send the
+ * visitor back to. It reads `params` and never the request.
+ */
+describe("the status-page fallback route", () => {
+  const params = (slug: string) => ({ params: Promise.resolve({ slug }) });
+
+  it("returns the visitor to their own status page", async () => {
+    const { POST, GET } = await import("@/app/status/[slug]/unsupported/route");
+    const posted = await POST(undefined as never, params("acme-api"));
+    expect(posted.status).toBe(303);
+    expect(posted.headers.get("location")).toBe("/status/acme-api?js=required");
+
+    const got = await GET(undefined as never, params("acme-api"));
+    expect(got.headers.get("location")).toBe("/status/acme-api");
+  });
+
+  it("never touches the request, so no submitted address can reach a log", async () => {
+    // `undefined` is passed as the request: any access at all would throw here
+    // rather than return a redirect. Stronger than the structural
+    // `handler.length === 0` the other routes are held to, which this one
+    // cannot satisfy.
+    const { POST, GET } = await import("@/app/status/[slug]/unsupported/route");
+    for (const handler of [POST, GET]) {
+      const res = await handler(undefined as never, params("acme"));
+      expect(res.status).toBe(303);
+    }
+  });
+
+  it("refuses anything that is not a slug instead of echoing it into Location", async () => {
+    const { POST } = await import("@/app/status/[slug]/unsupported/route");
+    for (const slug of ["..", "//evil.example", "Acme Corp", "a".repeat(80), "", "x\nSet-Cookie: a=b"]) {
+      const res = await POST(undefined as never, params(slug));
+      expect(res.headers.get("location"), `slug ${JSON.stringify(slug)} was echoed`).toBe("/");
+    }
+  });
+
+  it("is reachable on a customer's own domain, not swallowed by the host rewrite", async () => {
+    // middleware rewrites every path on a custom host to /status/<slug>, which
+    // would turn this POST into a GET of a page that does not accept one.
+    // isCustomHostCandidate skips /status, which is why this action works on
+    // status.acme.com as well as the app's own hostname.
+    const { isCustomHostCandidate } = await import("@/lib/custom-host");
+    expect(isCustomHostCandidate("status.acme.com", "/status/acme/unsupported", ["app.test"])).toBe(
+      false,
+    );
   });
 });

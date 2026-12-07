@@ -182,7 +182,8 @@ export default function SecurityPage() {
             <form
               onSubmit={beginEnable}
               // Without method and action the HTML default is GET to the current
-              // page, which serialises the account password into the query string, the address
+              // page, which serialises the account password into the query string,
+              // the address
               // bar, history and the access log. onSubmit calls preventDefault, so
               // once hydrated these are never used; they cover the window before.
               method="post"
@@ -276,7 +277,17 @@ export default function SecurityPage() {
                 </div>
               ) : null}
 
-              <form onSubmit={confirmEnable} className="max-w-xs space-y-3 border-t border-line-soft pt-4">
+              <form
+                onSubmit={confirmEnable}
+                // Without method and action the HTML default is GET to the current
+                // page, which serialises the one-time code into the query string,
+                // the address
+                // bar, history and the access log. onSubmit calls preventDefault, so
+                // once hydrated these are never used; they cover the window before.
+                method="post"
+                action="/dashboard/settings/security/unsupported"
+                className="max-w-xs space-y-3 border-t border-line-soft pt-4"
+              >
                 <div className="space-y-2">
                   <Label htmlFor="verify-code">Enter the 6-digit code</Label>
                   <Input
@@ -303,7 +314,8 @@ export default function SecurityPage() {
             <form
               onSubmit={disable}
               // Without method and action the HTML default is GET to the current
-              // page, which serialises the account password into the query string, the address
+              // page, which serialises the account password into the query string,
+              // the address
               // bar, history and the access log. onSubmit calls preventDefault, so
               // once hydrated these are never used; they cover the window before.
               method="post"
