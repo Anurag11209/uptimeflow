@@ -96,7 +96,13 @@ jobs:
 
   browser:
     name: Browser regressions (production build)
-    runs-on: ubuntu-latest
+    # Pinned, not `ubuntu-latest`. The runner image rolled to Ubuntu 26.04,
+    # which Playwright 1.56 refuses outright — "ERROR: Playwright does not
+    # support chromium on ubuntu26.04-x64" — so the job died in the browser
+    # install. Pinning ties the OS to the Playwright version in the lockfile:
+    # the next image roll cannot break this job, and a Playwright bump that
+    # needs a newer OS has to change this line deliberately.
+    runs-on: ubuntu-24.04
 
     # Separate from `verify` on purpose. These specs need a production `next
     # build` and a real browser, and they are the only tests that can catch the
