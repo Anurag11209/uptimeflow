@@ -10,7 +10,7 @@ import {
 } from "../../services/integration.service.js";
 import type { AuditLogService } from "../../services/audit-log.service.js";
 import { integrationsRouter } from "./router.js";
-import { maskSecret, nameSchema } from "./common.js";
+import { maskSecret, nameSchema, transactionalDestinationWrites } from "./common.js";
 
 export interface TelegramIntegrationSummary {
   id: string;
@@ -129,6 +129,11 @@ export function telegramIntegrationRouter(deps: TelegramRouterDeps): Router {
       toSummary,
       createData,
       updateData,
+      destinationFields: ["botToken", "chatId"],
+      runInTransaction: transactionalDestinationWrites(
+        deps.prisma,
+        (tx) => tx.telegramIntegration as unknown as IntegrationDelegate,
+      ),
     },
   );
   return integrationsRouter<TelegramIntegrationSummary, TelegramCreate, TelegramUpdate>({

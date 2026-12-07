@@ -10,7 +10,7 @@ import {
 } from "../../services/integration.service.js";
 import type { AuditLogService } from "../../services/audit-log.service.js";
 import { integrationsRouter } from "./router.js";
-import { maskSecret, nameSchema } from "./common.js";
+import { maskSecret, nameSchema, transactionalDestinationWrites } from "./common.js";
 
 export interface MsTeamsIntegrationSummary {
   id: string;
@@ -119,6 +119,11 @@ export function msTeamsIntegrationRouter(deps: MsTeamsRouterDeps): Router {
       toSummary,
       createData,
       updateData,
+      destinationFields: ["webhookUrl"],
+      runInTransaction: transactionalDestinationWrites(
+        deps.prisma,
+        (tx) => tx.msTeamsIntegration as unknown as IntegrationDelegate,
+      ),
     },
   );
   return integrationsRouter<MsTeamsIntegrationSummary, MsTeamsCreate, MsTeamsUpdate>({

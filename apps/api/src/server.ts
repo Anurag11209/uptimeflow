@@ -1,6 +1,7 @@
 import express, { Router, type Express } from "express";
 import { toNodeHandler } from "better-auth/node";
 import type { PrismaClient } from "@backend-uptime/db";
+import type { AlertEnqueuer } from "@backend-uptime/monitoring";
 import type { AuthHandler, GetSession } from "./context.js";
 import type { Env } from "./env.js";
 import { authenticate } from "./middleware/authenticate.js";
@@ -120,6 +121,11 @@ export interface ServerDeps {
   billingProvider?: BillingProvider;
   /** Sends status-page subscriber emails; absent = no subscriber email (tests/dev). */
   statusNotifier?: StatusNotifier;
+  /**
+   * Real monitor-alert queue, used to put operator test sends on the same path
+   * a genuine alert takes. Absent in tests and when Redis is unconfigured.
+   */
+  alertQueue?: AlertEnqueuer;
   /** Override services in tests; defaults are built from prisma. */
   services?: Partial<ServerServices>;
 }
@@ -182,7 +188,12 @@ export function createServer(deps: ServerDeps): Express {
       createMonitorService({ prisma: deps.prisma, auditLogs, planLimits }),
     channels:
       deps.services?.channels ??
-      createAlertChannelService({ prisma: deps.prisma, auditLogs, planLimits }),
+      createAlertChannelService({
+        prisma: deps.prisma,
+        auditLogs,
+        planLimits,
+        alertQueue: deps.alertQueue,
+      }),
     analytics: deps.services?.analytics ?? createAnalyticsService({ prisma: deps.prisma }),
     orgSettings:
       deps.services?.orgSettings ?? createOrgSettingsService({ prisma: deps.prisma, auditLogs }),

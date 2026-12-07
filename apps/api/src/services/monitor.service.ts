@@ -121,6 +121,8 @@ export interface MonitorListItem {
    * `listCheckResults`/`useCheckResults`.
    */
   recentChecks: RecentCheckPoint[];
+  /** Whether an outage here would reach anyone. Drives "Notifications off". */
+  notificationRoute: MonitorNotificationRoute;
 }
 
 export interface MonitorDetail extends Omit<MonitorListItem, "recentChecks"> {
@@ -141,6 +143,8 @@ export interface MonitorDetail extends Omit<MonitorListItem, "recentChecks"> {
   consecutiveSuccesses: number;
   assertions: AssertionView[];
   boundChannelIds: string[];
+  /** Whether an outage here would reach anyone. Drives "Notifications off". */
+  notificationRoute: MonitorNotificationRoute;
 }
 
 export interface CheckResultItem {
@@ -208,6 +212,69 @@ export interface MonitorService {
   setChannels(organizationId: string, monitorId: string, channelIds: string[]): Promise<string[]>;
 }
 
+/**
+ * Whether anything would actually notify a human if this monitor went down.
+ *
+ * Two independent routes count, and a monitor needs only one of them:
+ *   - a directly bound alert channel that is enabled and not soft-deleted
+ *     (the dispatcher filters on exactly that — alerting/dispatcher.ts), or
+ *   - an escalation policy that is live and has at least one target to page
+ *     (an empty policy, or one whose steps have no targets, reaches nobody).
+ *
+ * Computed from the same conditions the delivery path uses, so the badge cannot
+ * claim coverage the dispatcher would not honour.
+ */
+export interface MonitorNotificationRoute {
+  activeChannelCount: number;
+  hasEscalationRoute: boolean;
+  /** False means an outage on this monitor notifies nobody. */
+  active: boolean;
+}
+
+/** Relation selection the notification-route computation needs. */
+const NOTIFICATION_ROUTE_SELECT = {
+  // Every binding, with just enough of the channel to tell live from dormant.
+  // Deliberately unfiltered so `boundChannelIds` still lists what the edit form
+  // has selected, including channels the operator has temporarily disabled.
+  channels: {
+    select: { channelId: true, channel: { select: { enabled: true, deletedAt: true } } },
+  },
+  escalationPolicy: {
+    select: { deletedAt: true, steps: { select: { targets: { select: { id: true } } } } },
+  },
+} satisfies Prisma.MonitorSelect;
+
+/**
+ * Relations are optional here on purpose. Callers that use a narrower select
+ * (and every hand-rolled Prisma fake in the test suite) will not have them, and
+ * the rule for missing data is deliberate: **never warn on what we did not
+ * load**. A false "Notifications off" on a monitor that is in fact wired up
+ * destroys trust in the badge; a missing badge merely fails to help.
+ */
+type NotificationRouteRow = {
+  channels?: { channelId: string; channel?: { enabled: boolean; deletedAt: Date | null } }[];
+  escalationPolicy?: { deletedAt: Date | null; steps: { targets: { id: string }[] }[] } | null;
+};
+
+function toNotificationRoute(row: NotificationRouteRow): MonitorNotificationRoute {
+  const bindings = row.channels ?? [];
+  const activeChannelCount = bindings.filter(
+    // A binding whose channel state was not selected counts as covering: the
+    // operator did bind something, so this is not a monitor with no route.
+    (b) => b.channel === undefined || (b.channel.enabled && b.channel.deletedAt === null),
+  ).length;
+  const policy = row.escalationPolicy ?? null;
+  const hasEscalationRoute =
+    policy !== null &&
+    policy.deletedAt === null &&
+    policy.steps.some((step) => step.targets.length > 0);
+  return {
+    activeChannelCount,
+    hasEscalationRoute,
+    active: activeChannelCount > 0 || hasEscalationRoute,
+  };
+}
+
 // ─── Prisma select shapes ─────────────────────────────────────────────────────
 
 /** Bars shown in the list-view heartbeat strip. Keep in sync with the frontend. */
@@ -237,6 +304,9 @@ const LIST_SELECT = {
     orderBy: { checkedAt: "desc" as const },
     take: HEARTBEAT_STRIP_SIZE,
   },
+  // Two extra joins per page so the list can show which monitors reach nobody.
+  // Bounded by the page limit (<=100) and by policy size, which is small.
+  ...NOTIFICATION_ROUTE_SELECT,
 } satisfies Prisma.MonitorSelect;
 
 const DETAIL_SELECT = {
@@ -277,7 +347,7 @@ const DETAIL_SELECT = {
     select: { id: true, source: true, comparator: true, property: true, expected: true },
     orderBy: { createdAt: "asc" as const },
   },
-  channels: { select: { channelId: true } },
+  ...NOTIFICATION_ROUTE_SELECT,
 } satisfies Prisma.MonitorSelect;
 
 type ListRow = Prisma.MonitorGetPayload<{ select: typeof LIST_SELECT }>;
@@ -310,6 +380,7 @@ function toListItem(row: ListRow): MonitorListItem {
       status: c.status,
       checkedAt: c.checkedAt,
     })),
+    notificationRoute: toNotificationRoute(row),
   };
 }
 
@@ -356,6 +427,7 @@ function toDetail(row: DetailRow): MonitorDetail {
       expected: a.expected,
     })),
     boundChannelIds: row.channels.map((c) => c.channelId),
+    notificationRoute: toNotificationRoute(row),
   };
 }
 

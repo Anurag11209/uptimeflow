@@ -7,6 +7,7 @@ import {
   isIntegrationBacked,
   primaryConfigValue,
   canTestChannel,
+  isQueuedTestType,
   UNDELIVERABLE_TYPES,
   type AlertChannelItem,
   type AlertChannelType,
@@ -189,9 +190,8 @@ describe("UNDELIVERABLE_TYPES", () => {
 // ─── canTestChannel ───────────────────────────────────────────────────────────
 
 describe("canTestChannel", () => {
-  // Test-send resolves an integration record, so it covers exactly the
-  // integration-backed types — not EMAIL/WEBHOOK, which deliver but carry
-  // their target inline rather than by reference.
+  // Integration-backed types are sent inline by the API, which resolves their
+  // integration record and reports the provider's answer synchronously.
   it.each(["SLACK", "DISCORD", "TELEGRAM", "MICROSOFT_TEAMS"] as const)(
     "allows a test send for %s",
     (type) => {
@@ -199,10 +199,24 @@ describe("canTestChannel", () => {
     },
   );
 
-  it.each(["EMAIL", "WEBHOOK", "SMS", "VOICE"] as const)(
-    "does not offer a test send for %s",
-    (type) => {
-      expect(canTestChannel(type)).toBe(false);
-    },
-  );
+  // EMAIL and WEBHOOK are now testable too. Their transport lives in the
+  // worker, so the test is enqueued on the real alert queue and polled rather
+  // than answered inline — slower, but it proves the path an outage takes.
+  // Previously these returned false and an operator had no way to find out a
+  // channel was broken short of a real outage.
+  it.each(["EMAIL", "WEBHOOK"] as const)("allows a queued test send for %s", (type) => {
+    expect(canTestChannel(type)).toBe(true);
+    expect(isQueuedTestType(type)).toBe(true);
+  });
+
+  // No transport exists for these, so there is nothing to exercise.
+  it.each(["SMS", "VOICE"] as const)("does not offer a test send for %s", (type) => {
+    expect(canTestChannel(type)).toBe(false);
+  });
+
+  it("marks integration-backed types as answered inline, not queued", () => {
+    for (const type of ["SLACK", "DISCORD", "TELEGRAM", "MICROSOFT_TEAMS"] as const) {
+      expect(isQueuedTestType(type)).toBe(false);
+    }
+  });
 });

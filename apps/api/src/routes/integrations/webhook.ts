@@ -13,9 +13,10 @@ import {
   type IntegrationActor,
   type IntegrationDelegate,
   type IntegrationListQuery,
+  type IntegrationService,
 } from "../../services/integration.service.js";
 import type { AuditLogService } from "../../services/audit-log.service.js";
-import { actorOf, maskSecret, nameSchema } from "./common.js";
+import { actorOf, maskSecret, nameSchema, transactionalDestinationWrites } from "./common.js";
 
 export interface WebhookIntegrationSummary {
   id: string;
@@ -123,8 +124,27 @@ export interface WebhookRouterDeps {
  * supplied and reveal it exactly once in the 201 response; reads only ever
  * return a masked preview.
  */
-export function webhookIntegrationRouter(deps: WebhookRouterDeps): Router {
-  const service = createIntegrationService<WebhookIntegrationSummary, WebhookCreate & { secret: string }, WebhookUpdate>(
+export type WebhookIntegrationService = IntegrationService<
+  WebhookIntegrationSummary,
+  WebhookCreate & { secret: string },
+  WebhookUpdate
+>;
+
+/**
+ * Exported so the transaction behaviour can be exercised against a real
+ * PostgreSQL through the service the router actually uses. Rebuilding this
+ * config inside a test would let the two drift, and the thing under test is
+ * precisely that `destinationFields` and `runInTransaction` are wired to each
+ * other here.
+ */
+export function createWebhookIntegrationService(
+  deps: Pick<WebhookRouterDeps, "prisma" | "auditLogs">,
+): WebhookIntegrationService {
+  return createIntegrationService<
+    WebhookIntegrationSummary,
+    WebhookCreate & { secret: string },
+    WebhookUpdate
+  >(
     { auditLogs: deps.auditLogs },
     {
       delegate: deps.prisma.webhookIntegration as unknown as IntegrationDelegate,
@@ -133,8 +153,17 @@ export function webhookIntegrationRouter(deps: WebhookRouterDeps): Router {
       toSummary,
       createData,
       updateData,
+      destinationFields: ["endpoint", "secret"],
+      runInTransaction: transactionalDestinationWrites(
+        deps.prisma,
+        (tx) => tx.webhookIntegration as unknown as IntegrationDelegate,
+      ),
     },
   );
+}
+
+export function webhookIntegrationRouter(deps: WebhookRouterDeps): Router {
+  const service = createWebhookIntegrationService(deps);
 
   const router = Router({ mergeParams: true });
   router.use(orgContext(deps.prisma));
