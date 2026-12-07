@@ -23,6 +23,30 @@ export interface IntegrationDelegate {
   update(args: unknown): Promise<Row>;
 }
 
+/**
+ * The two writes that have to agree, bound to one transaction.
+ *
+ * Moving an integration's endpoint and invalidating the verification of every
+ * channel pointing at it are a single fact about the system. Committed
+ * separately there is a window — however brief — in which the new endpoint is
+ * live while channels still advertise a verification earned against the old
+ * one. An operator reading the dashboard in that window is told a destination
+ * is proven when nothing has ever been delivered to it.
+ */
+export interface IntegrationTransactionScope {
+  /** The integration delegate bound to the transaction. */
+  delegate: IntegrationDelegate;
+  /**
+   * Invalidates referencing channels through the TRANSACTION-SCOPED client, so
+   * it commits with the endpoint change or not at all.
+   */
+  invalidate: (organizationId: string, integrationId: string) => Promise<number>;
+}
+
+export type IntegrationTransactionRunner = <T>(
+  fn: (scope: IntegrationTransactionScope) => Promise<T>,
+) => Promise<T>;
+
 export interface IntegrationListQuery {
   limit: number;
   cursor?: string;
@@ -46,15 +70,16 @@ export interface IntegrationServiceConfig<TSummary, TCreate, TUpdate> {
    */
   destinationFields?: string[];
   /**
-   * Invoked after the destination of this integration moves or is deleted.
+   * Runs a destination-moving write together with its invalidation in ONE
+   * transaction.
    *
-   * An integration's endpoint IS the destination of every alert channel that
-   * references it, so a channel can be left claiming a verified destination
-   * that has since been repointed — a fact the channel row knows nothing about.
-   * The hook exists so that invalidation is driven from the one place every
-   * provider's writes funnel through, rather than five routers remembering to.
+   * Required whenever `destinationFields` is declared — enforced at
+   * construction, because a provider that declared the fields and forgot the
+   * runner would silently reintroduce the split-commit window rather than fail
+   * loudly. An integration's endpoint IS the destination of every channel
+   * referencing it, and those rows cannot notice on their own.
    */
-  onDestinationChanged?: (organizationId: string, integrationId: string) => Promise<void>;
+  runInTransaction?: IntegrationTransactionRunner;
 }
 
 export interface IntegrationService<TSummary, TCreate, TUpdate> {
@@ -78,6 +103,14 @@ export function createIntegrationService<TSummary, TCreate, TUpdate>(
 ): IntegrationService<TSummary, TCreate, TUpdate> {
   const { delegate, select, resourceLabel, toSummary } = config;
   const auditLogs = config.auditLogs ?? prismaAudit.auditLogs;
+
+  // Fail at wiring time, not at the first endpoint edit in production.
+  if (config.destinationFields?.length && !config.runInTransaction) {
+    throw new Error(
+      `${resourceLabel}: destinationFields declared without runInTransaction — ` +
+        "a destination change and its invalidation must commit together.",
+    );
+  }
 
   async function audit(action: string, organizationId: string, id: string, actor: IntegrationActor): Promise<void> {
     await auditLogs?.log({
@@ -120,30 +153,51 @@ export function createIntegrationService<TSummary, TCreate, TUpdate>(
       const existing = await delegate.findFirst({ where: { id, organizationId, deletedAt: null }, select: { id: true } });
       if (!existing) return null;
       const data = config.updateData(input, actor);
-      const row = await delegate.update({ where: { id }, data, select });
-      await audit("updated", organizationId, id, actor);
 
       // A PATCH that re-sends an identical endpoint still counts as a move. We
       // cannot tell without reading the old value, and erring toward one extra
       // re-test is far cheaper than leaving a stale verification standing.
       const destinationMoved = config.destinationFields?.some((f) => data[f] !== undefined) ?? false;
-      if (destinationMoved) await config.onDestinationChanged?.(organizationId, id);
 
+      const row =
+        destinationMoved && config.runInTransaction
+          ? await config.runInTransaction(async (scope) => {
+              const updated = await scope.delegate.update({ where: { id }, data, select });
+              // Same transaction. If this throws, the endpoint change rolls
+              // back with it — there is no committed state in which the new
+              // endpoint is live and the old verification still stands.
+              await scope.invalidate(organizationId, id);
+              return updated;
+            })
+          : await delegate.update({ where: { id }, data, select });
+
+      // Audited only after the transaction has committed, for two reasons. An
+      // audit row now means the change really happened. And the audit write can
+      // no longer land BETWEEN the endpoint change and the invalidation, which
+      // is exactly where it used to open the window this closes.
+      await audit("updated", organizationId, id, actor);
       return toSummary(row);
     },
 
     async remove(organizationId, id, actor) {
       const existing = await delegate.findFirst({ where: { id, organizationId, deletedAt: null }, select: { id: true } });
       if (!existing) return false;
-      await delegate.update({
-        where: { id },
-        data: { deletedAt: new Date(), deletedById: actor.userId },
-        select: { id: true },
-      });
+      const softDelete = { deletedAt: new Date(), deletedById: actor.userId };
+
+      // Deletion removes the destination outright, so every channel pointing
+      // here becomes unverifiable — and must stop claiming otherwise in the
+      // same commit that removes it.
+      if (config.runInTransaction) {
+        await config.runInTransaction(async (scope) => {
+          await scope.delegate.update({ where: { id }, data: softDelete, select: { id: true } });
+          await scope.invalidate(organizationId, id);
+          return undefined;
+        });
+      } else {
+        await delegate.update({ where: { id }, data: softDelete, select: { id: true } });
+      }
+
       await audit("deleted", organizationId, id, actor);
-      // The destination is gone entirely, so any channel pointing here is now
-      // unverifiable regardless of which fields changed.
-      await config.onDestinationChanged?.(organizationId, id);
       return true;
     },
 

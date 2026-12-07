@@ -5,6 +5,11 @@ import {
   recordChannelVerified,
 } from "@backend-uptime/monitoring";
 import { createAlertChannelService } from "../src/services/alert-channel.service.js";
+import { createWebhookIntegrationService } from "../src/routes/integrations/webhook.js";
+import {
+  createIntegrationService,
+  type IntegrationDelegate,
+} from "../src/services/integration.service.js";
 import type { AuditLogService } from "../src/services/audit-log.service.js";
 import type { PlanLimitsService } from "../src/services/plan-limits.service.js";
 
@@ -378,5 +383,204 @@ describeDb("destination verification (PostgreSQL)", () => {
     });
     expect(row.verifiedAt).toBeInstanceOf(Date);
     expect(row.destinationRevision).toBe(0);
+  });
+
+  // ── Atomicity of an integration's destination change ─────────────────────
+
+  /**
+   * These go through the service the router actually builds, so the thing under
+   * test is the real wiring of `destinationFields` to `runInTransaction` — not a
+   * config reassembled in the test, which could drift from production and keep
+   * passing.
+   */
+  const ENDPOINT_A = "https://a.example.test/hook";
+  const ENDPOINT_B = "https://b.example.test/hook";
+  const integrationActor = { userId: null, actorType: "user" as const };
+
+  async function verifiedIntegrationAndChannel() {
+    const integration = await prisma.webhookIntegration.create({
+      data: { organizationId: ORG_ID, name: "Pager", endpoint: ENDPOINT_A, secret: "s3cr3t" },
+      select: { id: true },
+    });
+    const channel = await makeChannel({ integrationId: integration.id });
+    const verifiedAt = new Date("2026-12-07T09:00:00.000Z");
+    expect(
+      await recordChannelVerified(
+        prisma,
+        { channelId: channel.id, organizationId: ORG_ID, destinationRevision: 0 },
+        verifiedAt,
+      ),
+    ).toBe(true);
+    return { integration, channel, verifiedAt };
+  }
+
+  async function readState(integrationId: string, channelId: string) {
+    const [integration, channel] = await Promise.all([
+      prisma.webhookIntegration.findUniqueOrThrow({
+        where: { id: integrationId },
+        select: { endpoint: true, deletedAt: true },
+      }),
+      prisma.alertChannel.findUniqueOrThrow({
+        where: { id: channelId },
+        select: { verifiedAt: true, destinationRevision: true },
+      }),
+    ]);
+    return { integration, channel };
+  }
+
+  /**
+   * The real service, but with the invalidation step inside the transaction
+   * replaced by a throw. The transaction itself is a genuine PostgreSQL
+   * transaction — only the second write fails — so what is being asserted is
+   * that the database rolls the first one back.
+   */
+  function serviceWithFailingInvalidation() {
+    return createIntegrationService<unknown, unknown, { endpoint?: string }>(
+      {},
+      {
+        delegate: prisma.webhookIntegration as unknown as IntegrationDelegate,
+        select: { id: true, createdAt: true, endpoint: true },
+        resourceLabel: "webhook_integration",
+        toSummary: (row) => row,
+        createData: (input) => input as Record<string, unknown>,
+        updateData: (input) => ({ ...(input as Record<string, unknown>) }),
+        destinationFields: ["endpoint", "secret"],
+        runInTransaction: (fn) =>
+          prisma.$transaction((tx) =>
+            fn({
+              delegate: tx.webhookIntegration as unknown as IntegrationDelegate,
+              invalidate: async () => {
+                throw new Error("invalidation failed");
+              },
+            }),
+          ),
+      },
+    );
+  }
+
+  it("rolls the endpoint back to A, verification intact, when invalidation fails", async () => {
+    const { integration, channel, verifiedAt } = await verifiedIntegrationAndChannel();
+
+    await expect(
+      serviceWithFailingInvalidation().update(
+        ORG_ID,
+        integration.id,
+        { endpoint: ENDPOINT_B },
+        integrationActor,
+      ),
+    ).rejects.toThrow(/invalidation failed/);
+
+    const after = await readState(integration.id, channel.id);
+    // The endpoint change did NOT survive…
+    expect(after.integration.endpoint).toBe(ENDPOINT_A);
+    // …and the verification it would have invalidated is still exactly as it
+    // was. The forbidden state is endpoint B with this timestamp still set.
+    expect(after.channel.verifiedAt?.toISOString()).toBe(verifiedAt.toISOString());
+    expect(after.channel.destinationRevision).toBe(0);
+  });
+
+  it("saves B, advances the revision and clears verification when it succeeds", async () => {
+    const { integration, channel } = await verifiedIntegrationAndChannel();
+
+    await createWebhookIntegrationService({ prisma }).update(
+      ORG_ID,
+      integration.id,
+      { endpoint: ENDPOINT_B },
+      integrationActor,
+    );
+
+    const after = await readState(integration.id, channel.id);
+    expect(after.integration.endpoint).toBe(ENDPOINT_B);
+    expect(after.channel.verifiedAt).toBeNull();
+    expect(after.channel.destinationRevision).toBe(1);
+  });
+
+  it("rolls a deletion back entirely when invalidation fails", async () => {
+    const { integration, channel, verifiedAt } = await verifiedIntegrationAndChannel();
+
+    await expect(
+      serviceWithFailingInvalidation().remove(ORG_ID, integration.id, integrationActor),
+    ).rejects.toThrow(/invalidation failed/);
+
+    const after = await readState(integration.id, channel.id);
+    // Not soft-deleted, so the destination still exists…
+    expect(after.integration.deletedAt).toBeNull();
+    expect(after.integration.endpoint).toBe(ENDPOINT_A);
+    // …and its channel's verification still refers to something real.
+    expect(after.channel.verifiedAt?.toISOString()).toBe(verifiedAt.toISOString());
+    expect(after.channel.destinationRevision).toBe(0);
+  });
+
+  it("soft-deletes and clears verification together when deletion succeeds", async () => {
+    const { integration, channel } = await verifiedIntegrationAndChannel();
+
+    expect(
+      await createWebhookIntegrationService({ prisma }).remove(
+        ORG_ID,
+        integration.id,
+        integrationActor,
+      ),
+    ).toBe(true);
+
+    const after = await readState(integration.id, channel.id);
+    expect(after.integration.deletedAt).toBeInstanceOf(Date);
+    expect(after.channel.verifiedAt).toBeNull();
+    expect(after.channel.destinationRevision).toBe(1);
+  });
+
+  it("writes no audit entry for a change that rolled back", async () => {
+    // The audit write is ordered after the commit precisely so an audit row can
+    // never describe a change that did not happen — nor land between the
+    // endpoint change and the invalidation, which is where it used to open the
+    // window this whole mechanism closes.
+    const { integration } = await verifiedIntegrationAndChannel();
+    const auditLog = { log: vi.fn(async () => {}) } as unknown as AuditLogService;
+
+    const svc = createIntegrationService<unknown, unknown, { endpoint?: string }>(
+      { auditLogs: auditLog },
+      {
+        delegate: prisma.webhookIntegration as unknown as IntegrationDelegate,
+        select: { id: true, createdAt: true, endpoint: true },
+        resourceLabel: "webhook_integration",
+        toSummary: (row) => row,
+        createData: (input) => input as Record<string, unknown>,
+        updateData: (input) => ({ ...(input as Record<string, unknown>) }),
+        destinationFields: ["endpoint"],
+        runInTransaction: (fn) =>
+          prisma.$transaction((tx) =>
+            fn({
+              delegate: tx.webhookIntegration as unknown as IntegrationDelegate,
+              invalidate: async () => {
+                throw new Error("invalidation failed");
+              },
+            }),
+          ),
+      },
+    );
+
+    await expect(
+      svc.update(ORG_ID, integration.id, { endpoint: ENDPOINT_B }, integrationActor),
+    ).rejects.toThrow(/invalidation failed/);
+
+    expect(auditLog.log).not.toHaveBeenCalled();
+  });
+
+  it("refuses to wire destinationFields without a transaction runner", async () => {
+    // A provider that declared the fields and forgot the runner would silently
+    // reintroduce the split commit, so construction fails instead.
+    expect(() =>
+      createIntegrationService<unknown, unknown, unknown>(
+        {},
+        {
+          delegate: prisma.webhookIntegration as unknown as IntegrationDelegate,
+          select: { id: true, createdAt: true },
+          resourceLabel: "webhook_integration",
+          toSummary: (row) => row,
+          createData: (input) => input as Record<string, unknown>,
+          updateData: (input) => input as Record<string, unknown>,
+          destinationFields: ["endpoint"],
+        },
+      ),
+    ).toThrow(/must commit together/);
   });
 });

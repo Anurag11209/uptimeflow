@@ -10,7 +10,7 @@ import {
 } from "../../services/integration.service.js";
 import type { AuditLogService } from "../../services/audit-log.service.js";
 import { integrationsRouter } from "./router.js";
-import { maskSecret, nameSchema, destinationInvalidator } from "./common.js";
+import { maskSecret, nameSchema, transactionalDestinationWrites } from "./common.js";
 
 export interface DiscordIntegrationSummary {
   id: string;
@@ -110,7 +110,10 @@ export function discordIntegrationRouter(deps: DiscordRouterDeps): Router {
       createData,
       updateData,
       destinationFields: ["webhookUrl"],
-      onDestinationChanged: destinationInvalidator(deps.prisma),
+      runInTransaction: transactionalDestinationWrites(
+        deps.prisma,
+        (tx) => tx.discordIntegration as unknown as IntegrationDelegate,
+      ),
     },
   );
   return integrationsRouter<DiscordIntegrationSummary, DiscordCreate, DiscordUpdate>({

@@ -17,7 +17,7 @@ const slackRow = {
 
 /** Prisma double: membership for orgContext + a slackIntegration delegate. */
 function prismaWithRole(role: string | null): PrismaClient {
-  return {
+  const base = {
     $queryRaw: async () => [{ ok: 1 }],
     member: {
       findFirst: async (args: { where: { organizationId: string; userId: string } }) =>
@@ -54,7 +54,14 @@ function prismaWithRole(role: string | null): PrismaClient {
       create: async ({ data }: { data: Record<string, unknown> }) => ({ ...slackRow, ...data, id: "sl_new" }),
       update: async ({ data }: { data: Record<string, unknown> }) => ({ ...slackRow, ...data }),
     },
-  } as unknown as PrismaClient;
+  } as Record<string, unknown>;
+
+  // Prisma hands $transaction a transaction-scoped client exposing the same
+  // model surface, so the fake hands back itself. That is enough to exercise
+  // the call shape; whether PostgreSQL actually rolls back is asserted against
+  // a real database in destination-verification.db.test.ts.
+  base.$transaction = async (fn: (tx: unknown) => Promise<unknown>) => fn(base);
+  return base as unknown as PrismaClient;
 }
 
 /** Captures the invalidation fan-out triggered by integration writes. */
