@@ -1,8 +1,10 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Copy, KeyRound, QrCode as QrIcon, ShieldCheck, ShieldOff } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
+import { NoJsFallbackNotice } from "@/components/settings/no-js-notice";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -17,6 +19,10 @@ import { ActiveSessions } from "@/components/settings/active-sessions";
 type Stage = "idle" | "enabling" | "verifying" | "disabling";
 
 export default function SecurityPage() {
+  // Set when a submission landed on this page's /unsupported fallback, i.e.
+  // a form was submitted before its handler was attached.
+  const bouncedWithoutJs = useSearchParams().get("js") === "required";
+
   const { data: session, isPending, refetch } = useSession();
   const { toast } = useToast();
 
@@ -122,6 +128,8 @@ export default function SecurityPage() {
         </p>
       </div>
 
+      <NoJsFallbackNotice bounced={bouncedWithoutJs} what="Managing two-factor authentication" />
+
       {error ? <Alert tone="error">{error}</Alert> : null}
 
       <Card>
@@ -171,7 +179,16 @@ export default function SecurityPage() {
 
           {/* --- Step 1: confirm password to enable --- */}
           {stage === "enabling" ? (
-            <form onSubmit={beginEnable} className="max-w-sm space-y-4">
+            <form
+              onSubmit={beginEnable}
+              // Without method and action the HTML default is GET to the current
+              // page, which serialises the account password into the query string, the address
+              // bar, history and the access log. onSubmit calls preventDefault, so
+              // once hydrated these are never used; they cover the window before.
+              method="post"
+              action="/dashboard/settings/security/unsupported"
+              className="max-w-sm space-y-4"
+            >
               <div className="space-y-2">
                 <Label htmlFor="enable-password">Confirm your password</Label>
                 <PasswordInput
@@ -283,7 +300,16 @@ export default function SecurityPage() {
 
           {/* --- Disable flow: confirm password --- */}
           {stage === "disabling" ? (
-            <form onSubmit={disable} className="max-w-sm space-y-4">
+            <form
+              onSubmit={disable}
+              // Without method and action the HTML default is GET to the current
+              // page, which serialises the account password into the query string, the address
+              // bar, history and the access log. onSubmit calls preventDefault, so
+              // once hydrated these are never used; they cover the window before.
+              method="post"
+              action="/dashboard/settings/security/unsupported"
+              className="max-w-sm space-y-4"
+            >
               <div className="space-y-2">
                 <Label htmlFor="disable-password">
                   Confirm your password to disable

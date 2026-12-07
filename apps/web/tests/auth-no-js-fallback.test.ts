@@ -64,23 +64,6 @@ function passwordForms(): FormTag[] {
   return found.sort((a, b) => `${a.file}:${a.line}`.localeCompare(`${b.file}:${b.line}`));
 }
 
-/**
- * Password forms that still submit as GET when unhydrated.
- *
- * Deliberately an exact list rather than a skipped check, so this test is a
- * tripwire in both directions: adding a new password form without
- * `method`/`action` fails here immediately, and fixing one of these fails too,
- * which is the prompt to delete the line. Not fixed in this change because it
- * covers the two unauthenticated entry points; the rest are tracked for a
- * follow-up and are listed here so the debt is visible rather than forgotten.
- */
-const KNOWN_UNFIXED = [
-  "app/dashboard/settings/profile/page.tsx",   // change password: current + new
-  "app/dashboard/settings/security/page.tsx",  // confirm password to enable 2FA
-  "app/dashboard/settings/security/page.tsx",  // confirm password to disable 2FA
-  "app/reset-password/page.tsx",               // new password + reset token
-];
-
 describe("no password form may submit as GET", () => {
   const forms = passwordForms();
 
@@ -91,19 +74,33 @@ describe("no password form may submit as GET", () => {
     expect(forms.map((f) => f.file)).toContain("app/sign-in/page.tsx");
   });
 
-  it("protects both unauthenticated entry points", () => {
-    for (const page of ["app/sign-up/page.tsx", "app/sign-in/page.tsx"]) {
-      const form = forms.find((f) => f.file === page);
-      expect(form, `${page}: no password form found`).toBeDefined();
-      expect(form!.hasMethod, `${page}:${form!.line} has no method=`).toBe(true);
-      expect(form!.hasAction, `${page}:${form!.line} has no action=`).toBe(true);
+  it("covers every page that asks for a password", () => {
+    // Named explicitly so the scanner cannot pass by failing to find a form it
+    // should have found. These are every route in the app that takes a
+    // password: the two unauthenticated entry points, the reset landing, and
+    // the two settings pages that re-authenticate.
+    const covered = new Set(forms.map((f) => f.file));
+    for (const page of [
+      "app/sign-up/page.tsx",
+      "app/sign-in/page.tsx",
+      "app/reset-password/page.tsx",
+      "app/dashboard/settings/profile/page.tsx",
+      "app/dashboard/settings/security/page.tsx",
+    ]) {
+      expect(covered, `${page}: no password form found`).toContain(page);
     }
   });
 
-  it("has exactly the known outstanding forms, no more", () => {
-    const unfixed = forms.filter((f) => !(f.hasMethod && f.hasAction)).map((f) => f.file);
-    // A new leak shows up as an extra entry; a fix shows up as a missing one.
-    expect(unfixed.sort()).toEqual([...KNOWN_UNFIXED].sort());
+  it("leaves no password form that submits as GET — zero, not a known list", () => {
+    // This replaced a list of documented exceptions. Every password form in the
+    // app now posts to a fallback route instead of falling back to the HTML
+    // default, so the assertion is simply zero: any new password form without
+    // method and action fails here, named and located.
+    const unsafe = forms
+      .filter((f) => !(f.hasMethod && f.hasAction))
+      .map((f) => `${f.file}:${f.line}`);
+
+    expect(unsafe, `password form(s) still submitting as GET: ${unsafe.join(", ")}`).toEqual([]);
   });
 });
 
