@@ -1,3 +1,4 @@
+import styles from "./landing-header.module.css";
 import Link from "next/link";
 import {
   Activity,
@@ -52,25 +53,24 @@ export default function LandingPage() {
   return (
     <div className="flex min-h-screen flex-col">
       {/* Navigation Header */}
-      <header className="sticky top-0 z-30 border-b border-line-soft bg-ink/80 backdrop-blur">
-        <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-6">
-          <Link
-            href="/"
-            className="flex items-center gap-3 font-[family-name:var(--font-display)] text-base font-semibold"
-          >
-            <span className="grid size-8 place-items-center rounded-md border border-brand/50 bg-brand/10 font-[family-name:var(--font-mono)] text-xs text-brand">
-              BU
+      <header className={styles.header}>
+        <div className={styles.bar}>
+          <Link href="/" className={styles.brand}>
+            <span className={styles.mark} aria-hidden="true">
+              <Activity size={23} strokeWidth={2.6} />
             </span>
-            <span>Backend Uptime</span>
+            UptimeFlow
           </Link>
-          <nav className="flex items-center gap-2.5">
-            <ButtonLink href="/sign-in" variant="ghost" size="sm">
-              Sign in
-            </ButtonLink>
-            <ButtonLink href="/sign-up" size="sm">
-              Get started <ArrowRight className="size-3.5" />
-            </ButtonLink>
+          <nav className={styles.nav} aria-label="Product">
+            <a href="#features">Features</a>
+            <a href="#regions">Probe regions</a>
           </nav>
+          <div className={styles.actions}>
+            <Link href="/sign-in" className={styles.signin}>Sign in</Link>
+            <Link href="/sign-up" className={styles.signup}>
+              Get started <ArrowRight size={15} aria-hidden="true" />
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -107,7 +107,7 @@ export default function LandingPage() {
         </section>
 
         {/* Live Probe Grid Preview */}
-        <section className="border-y border-line-soft bg-panel/60 py-12">
+        <section id="regions" className="scroll-mt-32 border-y border-line-soft bg-panel/60 py-12">
           <div className="mx-auto w-full max-w-6xl px-6">
             <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
               <div>
@@ -147,7 +147,7 @@ export default function LandingPage() {
         </section>
 
         {/* Core Features */}
-        <section className="mx-auto w-full max-w-6xl px-6 py-20">
+        <section id="features" className="scroll-mt-32 mx-auto w-full max-w-6xl px-6 py-20">
           <div className="max-w-xl">
             <h2 className="font-[family-name:var(--font-display)] text-2xl font-semibold tracking-tight text-text sm:text-3xl">
               Engineered for mission-critical reliability
