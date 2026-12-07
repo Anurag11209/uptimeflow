@@ -726,4 +726,9 @@ const TEST_STATE_BY_STATUS: Record<NotificationStatus, TestSendState> = {
   DELIVERED: "accepted",
   FAILED: "failed",
   BOUNCED: "failed",
+  // Unreachable for a test send: SUPPRESSED is only written by the per-incident
+  // channel dispatch, and a test send never goes through it (queueTestSend
+  // writes its own row). Mapped to "failed" rather than "accepted" so that if
+  // it ever did appear, the UI would not claim a send that did not happen.
+  SUPPRESSED: "failed",
 };

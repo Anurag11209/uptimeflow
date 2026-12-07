@@ -71,7 +71,10 @@ export function spyDispatcher(): { alerts: AlertDispatcher; calls: AlertContext[
     alerts: {
       dispatch: async (ctx) => {
         calls.push(ctx);
-        return 1;
+        // No claims: these pipeline tests assert routing, not dedupe. An empty
+        // map is also what a monitor with no integration-backed channel yields,
+        // so the fan-out still delivers every subscription.
+        return { enqueued: 1, claims: new Map<string, string>() };
       },
       dispatchToChannels: async (ctx) => ctx.channelIds.length,
     },

@@ -14,7 +14,13 @@ describe("alert dispatcher", () => {
     const enqueued: AlertJobData[] = [];
     const prisma = {
       monitorChannel: {
-        findMany: async () => [{ channelId: "ch_1" }, { channelId: "ch_2" }],
+        // EMAIL on purpose: each email channel is its own destination, so this
+        // test keeps asserting one delivery per channel. Collapsing two
+        // channels is only correct when they share an INTEGRATION.
+        findMany: async () => [
+          { channelId: "ch_1", channel: { type: "EMAIL", config: { to: "a@example.test" } } },
+          { channelId: "ch_2", channel: { type: "EMAIL", config: { to: "b@example.test" } } },
+        ],
       },
       notificationDelivery: {
         create: async ({ data }: { data: Record<string, unknown> }) => {
@@ -36,7 +42,9 @@ describe("alert dispatcher", () => {
       kind: "opened",
     });
 
-    expect(count).toBe(2);
+    expect(count.enqueued).toBe(2);
+    // Nothing claimed: EMAIL channels are not integration-backed.
+    expect(count.claims.size).toBe(0);
     expect(deliveries[0]).toMatchObject({ organizationId: "org_1", channelId: "ch_1", status: "PENDING" });
     expect(enqueued.map((j) => j.deliveryId)).toEqual(["del_1", "del_2"]);
     expect(enqueued[0]).toMatchObject({ kind: "opened", channelId: "ch_1" });

@@ -186,7 +186,20 @@ async function openIncident(
 /** Best-effort integration fan-out — a failure here must never fail a check. */
 async function dispatchIntegration(
   opts: ProcessOptions,
-  ctx: { incidentId: string; organizationId: string; monitorId: string; monitorName: string; kind: "opened" | "resolved" },
+  ctx: {
+    incidentId: string;
+    organizationId: string;
+    monitorId: string;
+    monitorName: string;
+    kind: "opened" | "resolved";
+    /**
+     * What the channel dispatch immediately above already covered. MUST come
+     * from that call rather than be re-queried here: it has to describe the
+     * deliveries that were actually recorded, or a config change in between
+     * could suppress a subscription whose channel never sent.
+     */
+    claimedIntegrations?: ReadonlyMap<string, string>;
+  },
 ): Promise<void> {
   if (!opts.integrations) return;
   try {
@@ -340,13 +353,13 @@ export async function processCheckResult(
         // nothing on the way down — while the resolve branch below has always
         // dispatched unconditionally. The result was a recovery notice for an
         // outage nobody was ever told about. Open now mirrors resolve.
-        alertsEnqueued =
-          (await opts.alerts?.dispatch({
-            incidentId,
-            organizationId: monitor.organizationId,
-            monitorId: monitor.id,
-            kind: "opened",
-          })) ?? 0;
+        const opened = await opts.alerts?.dispatch({
+          incidentId,
+          organizationId: monitor.organizationId,
+          monitorId: monitor.id,
+          kind: "opened",
+        });
+        alertsEnqueued = opened?.enqueued ?? 0;
         if (monitor.escalationPolicyId && opts.escalation) {
           await opts.escalation.start({
             incidentId,
@@ -355,14 +368,18 @@ export async function processCheckResult(
             policyId: monitor.escalationPolicyId,
           });
         }
-        // Integrations (Slack/Discord/webhooks) fan out independently of the
-        // escalation/alert-channel routing. Best-effort: never fail a check.
+        // Integrations fan out on their own org-wide subscriptions, independent
+        // of escalation and channel routing — EXCEPT where both routes reach the
+        // same integration, which used to deliver one outage twice. The claims
+        // from the dispatch above are what make that one delivery.
+        // Best-effort: never fail a check.
         await dispatchIntegration(opts, {
           incidentId,
           organizationId: monitor.organizationId,
           monitorId: monitor.id,
           monitorName: monitor.name,
           kind: "opened",
+          claimedIntegrations: opened?.claims,
         });
         opts.logger?.warn({ monitorId: monitor.id, incidentId, alertsEnqueued }, "monitor down");
       }
@@ -379,19 +396,20 @@ export async function processCheckResult(
         resourceId: incidentId,
         metadata: { monitorId: monitor.id, region: opts.region },
       });
-      alertsEnqueued =
-        (await opts.alerts?.dispatch({
-          incidentId,
-          organizationId: monitor.organizationId,
-          monitorId: monitor.id,
-          kind: "resolved",
-        })) ?? 0;
+      const resolved = await opts.alerts?.dispatch({
+        incidentId,
+        organizationId: monitor.organizationId,
+        monitorId: monitor.id,
+        kind: "resolved",
+      });
+      alertsEnqueued = resolved?.enqueued ?? 0;
       await dispatchIntegration(opts, {
         incidentId,
         organizationId: monitor.organizationId,
         monitorId: monitor.id,
         monitorName: monitor.name,
         kind: "resolved",
+        claimedIntegrations: resolved?.claims,
       });
       opts.logger?.info({ monitorId: monitor.id, incidentId, alertsEnqueued }, "monitor recovered");
     }

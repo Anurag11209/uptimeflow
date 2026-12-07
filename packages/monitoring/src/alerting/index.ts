@@ -9,4 +9,5 @@ export * from "./discord.js";
 export * from "./telegram.js";
 export * from "./msteams.js";
 export * from "./verification.js";
+export * from "./integration-key.js";
 export * from "./processor.js";
