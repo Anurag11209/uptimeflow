@@ -671,7 +671,8 @@ export function createAlertChannelService(deps: {
         incidentId: null,
         channelId,
         organizationId,
-        kind: "opened" as const,
+        // Not "opened": the job on the queue says what it actually is.
+        kind: "test" as const,
       },
       { attempts: 1 },
     );

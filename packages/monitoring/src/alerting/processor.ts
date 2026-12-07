@@ -121,13 +121,14 @@ export function createAlertProcessor(deps: AlertProcessorDeps) {
     let payload: AlertPayload;
     if (isTest) {
       payload = {
-        // Always "opened": a test is a one-shot message, and rendering it as a
-        // recovery would exercise copy that only makes sense after an outage.
-        kind: "opened",
-        // No incident exists for a test send. The delivery id keeps the message
-        // traceable from the inbox back to the row; the dashboard renders a
-        // clean "Incident not found" for it rather than erroring. PR-B gives
-        // test sends a CTA of their own.
+        // Carried through so the transports can render a test AS a test. This
+        // used to say "opened", which is how a test reached receivers under the
+        // `incident.opened` event name.
+        kind: "test",
+        // No incident exists for a test send; the delivery id keeps the message
+        // traceable from the inbox or receiver back to the row. Integration
+        // channels no longer build a link from it — `toAlertEvent` points a
+        // test at the alert-channels page instead.
         incidentId: deliveryId,
         monitorName: delivery.channel.name,
         title: `Test alert from ${delivery.channel.name}`,

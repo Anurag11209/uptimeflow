@@ -1,7 +1,13 @@
 import type { AlertChannelType } from "@backend-uptime/db";
+import type { AlertJobKind } from "./queue.js";
 
 export interface AlertPayload {
-  kind: "opened" | "resolved";
+  /**
+   * Which of the three a transport is rendering. "test" reaching here is the
+   * whole point: the processor knew a send was a test from the job name, but
+   * the payload did not carry it, so every transport rendered it as an outage.
+   */
+  kind: AlertJobKind;
   incidentId: string;
   monitorName: string;
   title: string;
