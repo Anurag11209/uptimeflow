@@ -144,10 +144,24 @@ describe("every integration-backed transport refuses a disabled integration", ()
     } as unknown as PrismaClient;
   }
 
-  /** Fails the test if a request is ever made. */
-  const noSend = (() => {
-    throw new Error("a disabled integration must not be contacted");
-  }) as never;
+  /**
+   * Records every outbound request and SUCCEEDS.
+   *
+   * Deliberately not a fake that throws when called. The previous version did,
+   * and the disabled-case assertion then leaned on its message not matching
+   * /is disabled/ — so a transport that contacted the sender and swallowed the
+   * error before throwing its own would have passed. Returning 200 removes
+   * that coupling: if resolution were skipped, the send would succeed, the
+   * transport would resolve, and BOTH assertions below fail independently.
+   */
+  function recorder() {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    const fetchImpl = (async (url: string, init?: Record<string, unknown>) => {
+      calls.push({ url, body: init?.body });
+      return { ok: true, status: 200, text: async () => "ok", headers: { get: () => null } };
+    }) as never;
+    return { calls, fetchImpl };
+  }
 
   const cases = [
     ["WEBHOOK", webhookAlertTransport, "Webhook"],
@@ -157,23 +171,37 @@ describe("every integration-backed transport refuses a disabled integration", ()
     ["MICROSOFT_TEAMS", msTeamsAlertTransport, "Microsoft Teams"],
   ] as const;
 
+  /**
+   * The channel itself is enabled and correctly configured in every case here
+   * — the dispatcher already filtered on `enabled` before a transport is ever
+   * called (see dispatcher.ts), so this is precisely the production shape:
+   * a live channel pointing at an integration that has been switched off.
+   */
   for (const [type, makeTransport, label] of cases) {
-    it(`${label}: refuses, and sends nothing`, async () => {
-      const transport = makeTransport({ prisma: prismaWith(false), webUrl: WEB_URL, fetchImpl: noSend });
-      await expect(transport(channel({ type }), payload)).rejects.toThrow(/is disabled/i);
-    });
-  }
+    describe(label, () => {
+      it("integration disabled: the outbound sender receives zero calls", async () => {
+        const { calls, fetchImpl } = recorder();
+        const transport = makeTransport({ prisma: prismaWith(false), webUrl: WEB_URL, fetchImpl });
 
-  for (const [type, makeTransport, label] of cases) {
-    it(`${label}: still delivers when enabled`, async () => {
-      const calls: string[] = [];
-      const fetchImpl = (async (url: string) => {
-        calls.push(url);
-        return { ok: true, status: 200, text: async () => "ok", headers: { get: () => null } };
-      }) as never;
-      const transport = makeTransport({ prisma: prismaWith(true), webUrl: WEB_URL, fetchImpl });
-      await transport(channel({ type }), payload);
-      expect(calls).toHaveLength(1);
+        await expect(transport(channel({ type }), payload)).rejects.toThrow(/is disabled/i);
+
+        // The assertion that matters: nothing left the process. A credential
+        // that was switched off must not be used, whatever the caller does
+        // with the error afterwards.
+        expect(calls, `${label} contacted its destination despite being disabled`).toHaveLength(0);
+      });
+
+      it("integration enabled: the same send reaches the sender", async () => {
+        const { calls, fetchImpl } = recorder();
+        const transport = makeTransport({ prisma: prismaWith(true), webUrl: WEB_URL, fetchImpl });
+
+        await expect(transport(channel({ type }), payload)).resolves.toBeDefined();
+
+        // Pairs with the case above: proves the zero is caused by `enabled`,
+        // not by a transport that cannot deliver under this harness at all.
+        expect(calls, `${label} did not deliver while enabled`).toHaveLength(1);
+        expect(calls[0]!.url).toMatch(/^https:\/\//);
+      });
     });
   }
 });
