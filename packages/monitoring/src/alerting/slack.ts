@@ -2,6 +2,11 @@ import type { PrismaClient } from "@backend-uptime/db";
 import { SlackNotifier, type FetchLike, type IntegrationEvent } from "@backend-uptime/notifications";
 import type { AlertPayload, AlertTransport } from "./transports.js";
 import { toAlertEvent } from "./alert-event.js";
+import {
+  parseIntegrationChannelConfig,
+  resolveIntegration,
+  type IntegrationFinder,
+} from "./integration-lookup.js";
 
 /**
  * SLACK alert-channel transport.
@@ -19,47 +24,38 @@ import { toAlertEvent } from "./alert-event.js";
  * alerting pipeline's AlertPayload and that machinery.
  */
 
-/** UUID shape guard — a malformed id would otherwise surface as a raw Prisma
- *  `invalid input syntax for type uuid` error instead of a usable message. */
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Shape-check a SLACK channel config. Throws with a message safe to show an
  * operator. Exported so config validation at write time and delivery at send
  * time agree on exactly what a valid config is.
  */
-export function parseSlackChannelConfig(config: unknown): { integrationId: string } {
-  const integrationId = (config as { integrationId?: unknown } | null | undefined)?.integrationId;
-  if (typeof integrationId !== "string" || integrationId.trim().length === 0) {
-    throw new Error("Slack channel config must include an integrationId.");
-  }
-  if (!UUID_RE.test(integrationId)) {
-    throw new Error("Slack channel config integrationId is not a valid id.");
-  }
-  return { integrationId };
-}
+/**
+ * Kept as a named export for its existing callers and tests; the
+ * implementation is the shared, provider-neutral one.
+ */
+export const parseSlackChannelConfig = parseIntegrationChannelConfig;
 
 /**
  * Resolve a SLACK channel's config to the webhook URL to POST to.
  *
- * Always scoped by `organizationId` — the integration id arrives from
- * tenant-supplied config, so an unscoped lookup would let one org address
- * another org's Slack workspace.
+ * A thin wrapper over the shared resolver. It used to be a second copy of that
+ * lookup, and the copies disagreed: neither checked `enabled`, and fixing one
+ * would have left Slack still delivering through a disabled integration.
  */
 export async function resolveSlackWebhookUrl(
   prisma: PrismaClient,
   organizationId: string,
   config: unknown,
 ): Promise<string> {
-  const { integrationId } = parseSlackChannelConfig(config);
-  const integration = await prisma.slackIntegration.findFirst({
-    where: { id: integrationId, organizationId, deletedAt: null },
-    select: { webhookUrl: true },
-  });
-  if (!integration) {
-    throw new Error("The Slack integration for this channel no longer exists.");
-  }
-  return integration.webhookUrl;
+  const row = await resolveIntegration<{ webhookUrl: string }>(
+    prisma.slackIntegration as unknown as IntegrationFinder<{ webhookUrl: string }>,
+    organizationId,
+    config,
+    { webhookUrl: true },
+    "Slack",
+  );
+  return row.webhookUrl;
 }
 
 /**
