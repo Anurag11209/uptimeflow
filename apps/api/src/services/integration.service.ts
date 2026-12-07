@@ -38,6 +38,23 @@ export interface IntegrationServiceConfig<TSummary, TCreate, TUpdate> {
   toSummary: (row: Row) => TSummary;
   createData: (input: TCreate, ctx: { organizationId: string; actor: IntegrationActor }) => Record<string, unknown>;
   updateData: (input: TUpdate, actor: IntegrationActor) => Record<string, unknown>;
+  /**
+   * Fields whose change moves where messages actually land — the webhook URL,
+   * the bot token, the signing secret. `name` and `enabled` are not among them:
+   * neither changes the destination, and treating them as such would throw away
+   * a channel's verification for a rename.
+   */
+  destinationFields?: string[];
+  /**
+   * Invoked after the destination of this integration moves or is deleted.
+   *
+   * An integration's endpoint IS the destination of every alert channel that
+   * references it, so a channel can be left claiming a verified destination
+   * that has since been repointed — a fact the channel row knows nothing about.
+   * The hook exists so that invalidation is driven from the one place every
+   * provider's writes funnel through, rather than five routers remembering to.
+   */
+  onDestinationChanged?: (organizationId: string, integrationId: string) => Promise<void>;
 }
 
 export interface IntegrationService<TSummary, TCreate, TUpdate> {
@@ -102,8 +119,16 @@ export function createIntegrationService<TSummary, TCreate, TUpdate>(
     async update(organizationId, id, input, actor) {
       const existing = await delegate.findFirst({ where: { id, organizationId, deletedAt: null }, select: { id: true } });
       if (!existing) return null;
-      const row = await delegate.update({ where: { id }, data: config.updateData(input, actor), select });
+      const data = config.updateData(input, actor);
+      const row = await delegate.update({ where: { id }, data, select });
       await audit("updated", organizationId, id, actor);
+
+      // A PATCH that re-sends an identical endpoint still counts as a move. We
+      // cannot tell without reading the old value, and erring toward one extra
+      // re-test is far cheaper than leaving a stale verification standing.
+      const destinationMoved = config.destinationFields?.some((f) => data[f] !== undefined) ?? false;
+      if (destinationMoved) await config.onDestinationChanged?.(organizationId, id);
+
       return toSummary(row);
     },
 
@@ -116,6 +141,9 @@ export function createIntegrationService<TSummary, TCreate, TUpdate>(
         select: { id: true },
       });
       await audit("deleted", organizationId, id, actor);
+      // The destination is gone entirely, so any channel pointing here is now
+      // unverifiable regardless of which fields changed.
+      await config.onDestinationChanged?.(organizationId, id);
       return true;
     },
 

@@ -30,6 +30,30 @@ jobs:
   verify:
     name: Lint · Typecheck · Test · Build
     runs-on: ubuntu-latest
+
+    # Postgres for the tests that exercise database behaviour rather than our
+    # own logic — conditional writes and JSON-path predicates, which a Prisma
+    # fake can only prove we asked for, never that the database agrees. Suites
+    # that need it key off DATABASE_URL and skip without it, so this service is
+    # what keeps them from being decorative.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: uptime
+          POSTGRES_PASSWORD: uptime
+          POSTGRES_DB: uptimeflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U uptime -d uptimeflow_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://uptime:uptime@localhost:5432/uptimeflow_test?schema=public
+
     steps:
       - uses: actions/checkout@v4
 
@@ -47,6 +71,16 @@ jobs:
 
       - name: Generate Prisma client
         run: pnpm db:generate
+
+      # Applies every committed migration to the service database. This is also
+      # the first time CI executes the migration SQL at all: a migration that
+      # does not apply, or has drifted from schema.prisma, now fails here
+      # instead of during a deploy.
+      - name: Apply migrations
+        run: pnpm db:deploy
+
+      - name: Verify migrations match the schema
+        run: pnpm --filter @backend-uptime/db exec prisma migrate status
 
       - name: Lint
         run: pnpm lint

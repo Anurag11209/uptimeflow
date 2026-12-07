@@ -15,7 +15,7 @@ import {
   type IntegrationListQuery,
 } from "../../services/integration.service.js";
 import type { AuditLogService } from "../../services/audit-log.service.js";
-import { actorOf, maskSecret, nameSchema } from "./common.js";
+import { actorOf, maskSecret, nameSchema, destinationInvalidator } from "./common.js";
 
 export interface WebhookIntegrationSummary {
   id: string;
@@ -133,6 +133,8 @@ export function webhookIntegrationRouter(deps: WebhookRouterDeps): Router {
       toSummary,
       createData,
       updateData,
+      destinationFields: ["endpoint", "secret"],
+      onDestinationChanged: destinationInvalidator(deps.prisma),
     },
   );
 

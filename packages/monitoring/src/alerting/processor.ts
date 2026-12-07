@@ -61,9 +61,9 @@ export function createAlertProcessor(deps: AlertProcessorDeps) {
         status: true,
         // organizationId travels with the channel so a transport that resolves
         // related rows (e.g. SLACK → SlackIntegration) can scope by tenant.
-        // `updatedAt` is the version of the configuration we are about to test.
-        // Carried through so acceptance can only be recorded against the exact
-        // destination the message was sent to — see recordChannelVerified.
+        // `destinationRevision` identifies the destination we are about to test.
+        // Carried through so acceptance can only be recorded against that exact
+        // revision — see recordChannelVerified.
         channel: {
           select: {
             id: true,
@@ -71,7 +71,7 @@ export function createAlertProcessor(deps: AlertProcessorDeps) {
             type: true,
             name: true,
             config: true,
-            updatedAt: true,
+            destinationRevision: true,
           },
         },
         incident: {
@@ -176,7 +176,7 @@ export function createAlertProcessor(deps: AlertProcessorDeps) {
           {
             channelId: delivery.channel.id,
             organizationId: delivery.channel.organizationId,
-            configVersion: delivery.channel.updatedAt,
+            destinationRevision: delivery.channel.destinationRevision,
           },
           new Date(),
         );
@@ -185,7 +185,7 @@ export function createAlertProcessor(deps: AlertProcessorDeps) {
           { deliveryId, channelType: delivery.channel.type, verifiedChannel },
           verifiedChannel
             ? "test alert accepted by provider"
-            : "test alert accepted, but the channel changed during the test — not marked verified",
+            : "test alert accepted, but the destination moved during the test — not marked verified",
         );
         return { deliveryId, delivered: true, test: true, verifiedChannel };
       }

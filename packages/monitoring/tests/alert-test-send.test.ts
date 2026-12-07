@@ -17,7 +17,7 @@ import {
  * the two that must not (transport selection, delivery bookkeeping).
  */
 
-const TESTED_AT = new Date("2026-12-07T10:00:00.000Z");
+const TESTED_REVISION = 0;
 const ADDRESS_A = { email: "ops@example.com" };
 const ADDRESS_B = { email: "someone-else@example.com" };
 
@@ -30,8 +30,8 @@ const testDelivery = {
     type: "EMAIL",
     name: "Ops Email",
     config: ADDRESS_A,
-    // The version of the configuration this delivery was loaded with.
-    updatedAt: TESTED_AT,
+    // The destination revision this delivery was dispatched against.
+    destinationRevision: TESTED_REVISION,
   },
   // A test send has no incident. The real-alert path treats that as
   // unprocessable; the test path must not.
@@ -48,7 +48,7 @@ interface ChannelRow {
   id: string;
   organizationId: string;
   config: unknown;
-  updatedAt: Date;
+  destinationRevision: number;
   deletedAt: Date | null;
   verifiedAt: Date | null;
 }
@@ -78,7 +78,12 @@ function mockPrisma(delivery: unknown, channelRow?: ChannelRow) {
         where,
         data,
       }: {
-        where: { id: string; organizationId: string; deletedAt: null; updatedAt: Date };
+        where: {
+          id: string;
+          organizationId: string;
+          deletedAt: null;
+          destinationRevision: number;
+        };
         data: { verifiedAt: Date };
       }) => {
         channelUpdates.push({ where, data });
@@ -87,7 +92,7 @@ function mockPrisma(delivery: unknown, channelRow?: ChannelRow) {
           channelRow.id === where.id &&
           channelRow.organizationId === where.organizationId &&
           channelRow.deletedAt === null &&
-          channelRow.updatedAt.getTime() === where.updatedAt.getTime();
+          channelRow.destinationRevision === where.destinationRevision;
         if (!matches) return { count: 0 };
         channelRow.verifiedAt = data.verifiedAt;
         return { count: 1 };
@@ -113,7 +118,7 @@ function job(name: string, data: Partial<AlertJobData> = {}): Job<AlertJobData> 
 
 describe("test send — provider accepts", () => {
   it("records SENT with the provider message id and writes no timeline entry", async () => {
-    const { prisma, updates, events } = mockPrisma(testDelivery, channelRowAt(TESTED_AT));
+    const { prisma, updates, events } = mockPrisma(testDelivery, channelRowAt(TESTED_REVISION));
     const sent: AlertPayload[] = [];
     const transport: AlertTransport = async (_channel, payload) => {
       sent.push(payload);
@@ -271,12 +276,12 @@ describe("real alerts are unaffected", () => {
 
 // ─── Destination verification ─────────────────────────────────────────────────
 
-function channelRowAt(updatedAt: Date, config: unknown = ADDRESS_A): ChannelRow {
+function channelRowAt(destinationRevision: number, config: unknown = ADDRESS_A): ChannelRow {
   return {
     id: "ch_1",
     organizationId: "org_1",
     config,
-    updatedAt,
+    destinationRevision,
     deletedAt: null,
     verifiedAt: null,
   };
@@ -286,7 +291,7 @@ describe("verification is recorded by the worker, not by polling", () => {
   it("marks the channel verified without anyone fetching the status", async () => {
     // The dashboard can be closed the instant the test is queued. Verification
     // is a fact about the send, so the process that sent it records it.
-    const row = channelRowAt(TESTED_AT);
+    const row = channelRowAt(TESTED_REVISION);
     const { prisma, channelUpdates } = mockPrisma(testDelivery, row);
 
     const result = await createAlertProcessor({
@@ -302,12 +307,12 @@ describe("verification is recorded by the worker, not by polling", () => {
       id: "ch_1",
       organizationId: "org_1",
       deletedAt: null,
-      updatedAt: TESTED_AT,
+      destinationRevision: TESTED_REVISION,
     });
   });
 
   it("scopes the stamp to the channel's own organization", async () => {
-    const row = { ...channelRowAt(TESTED_AT), organizationId: "org_2" };
+    const row = { ...channelRowAt(TESTED_REVISION), organizationId: "org_2" };
     const { prisma } = mockPrisma(testDelivery, row);
 
     const result = await createAlertProcessor({
@@ -320,7 +325,7 @@ describe("verification is recorded by the worker, not by polling", () => {
   });
 
   it("does not verify a channel that was deleted during the test", async () => {
-    const row = { ...channelRowAt(TESTED_AT), deletedAt: new Date() };
+    const row = { ...channelRowAt(TESTED_REVISION), deletedAt: new Date() };
     const { prisma } = mockPrisma(testDelivery, row);
 
     const result = await createAlertProcessor({
@@ -333,7 +338,7 @@ describe("verification is recorded by the worker, not by polling", () => {
   });
 
   it("records no verification when the provider rejected the message", async () => {
-    const row = channelRowAt(TESTED_AT);
+    const row = channelRowAt(TESTED_REVISION);
     const { prisma, channelUpdates } = mockPrisma(testDelivery, row);
 
     await createAlertProcessor({
@@ -360,7 +365,8 @@ describe("a late result for address A never verifies replacement address B", () 
       id: "ch_1",
       organizationId: "org_1",
       config: ADDRESS_B,
-      updatedAt: new Date(TESTED_AT.getTime() + 5_000),
+      // The destination moved, so the revision advanced past the tested one.
+      destinationRevision: TESTED_REVISION + 1,
       deletedAt: null,
       verifiedAt: null,
     };
@@ -389,13 +395,13 @@ describe("a late result for address A never verifies replacement address B", () 
     // The attempt was made and refused by the predicate, not skipped — the
     // guard is what protected us, so it must actually have run.
     expect(channelUpdates).toHaveLength(1);
-    expect(channelUpdates[0]!.where).toMatchObject({ updatedAt: TESTED_AT });
+    expect(channelUpdates[0]!.where).toMatchObject({ destinationRevision: TESTED_REVISION });
   });
 
   it("verifies address A when nothing changed, proving the guard is not vacuous", async () => {
     // Same shape as above with one difference: no edit. If this did not stamp,
     // the test above would pass for the wrong reason.
-    const unchanged = channelRowAt(TESTED_AT, ADDRESS_A);
+    const unchanged = channelRowAt(TESTED_REVISION, ADDRESS_A);
     const { prisma } = mockPrisma(testDelivery, unchanged);
 
     const result = await createAlertProcessor({

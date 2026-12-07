@@ -38,6 +38,16 @@ function prismaWithRole(role: string | null): PrismaClient {
           : null,
     },
     auditLog: { create: async () => ({}) },
+    // Editing or deleting an integration moves the destination of every alert
+    // channel referencing it, so the service invalidates their verification.
+    // Real Prisma always has this; the fake must too, and the call is counted
+    // so the fan-out is asserted rather than merely tolerated.
+    alertChannel: {
+      updateMany: async (args: unknown) => {
+        channelInvalidations.push(args);
+        return { count: 0 };
+      },
+    },
     slackIntegration: {
       findMany: async () => [slackRow],
       findFirst: async (args: { where: { id?: string } }) => (args.where.id === "sl_1" || !args.where.id ? slackRow : null),
@@ -46,6 +56,9 @@ function prismaWithRole(role: string | null): PrismaClient {
     },
   } as unknown as PrismaClient;
 }
+
+/** Captures the invalidation fan-out triggered by integration writes. */
+const channelInvalidations: unknown[] = [];
 
 const dispatcher = {
   dispatchIncident: async () => 0,
@@ -114,6 +127,52 @@ describe("slack integration API", () => {
 
     const del = await request(app("developer")).delete(`${BASE}/sl_1`).set("x-test-user", "u1");
     expect(del.status).toBe(204);
+  });
+
+  it("does not disturb channel verification when only the name or enabled flag changes", async () => {
+    // Neither moves the destination, so throwing away a channel's verification
+    // would cost an operator a re-test for nothing.
+    channelInvalidations.length = 0;
+
+    await request(app("developer"))
+      .patch(`${BASE}/sl_1`)
+      .set("x-test-user", "u1")
+      .send({ enabled: false, name: "Renamed" });
+
+    expect(channelInvalidations).toHaveLength(0);
+  });
+
+  it("invalidates referencing channels when the webhook URL moves", async () => {
+    // The integration's URL is the real destination of every channel bound to
+    // it, and those rows have no way to notice on their own.
+    channelInvalidations.length = 0;
+
+    const res = await request(app("developer"))
+      .patch(`${BASE}/sl_1`)
+      .set("x-test-user", "u1")
+      .send({ webhookUrl: "https://hooks.slack.com/services/T9/B9/moved" });
+
+    expect(res.status).toBe(200);
+    expect(channelInvalidations).toHaveLength(1);
+    expect(channelInvalidations[0]).toMatchObject({
+      where: {
+        organizationId: "org_demo",
+        deletedAt: null,
+        // The only link from an edited integration back to its channels.
+        config: { path: ["integrationId"], equals: "sl_1" },
+      },
+      data: { verifiedAt: null, destinationRevision: { increment: 1 } },
+    });
+  });
+
+  it("invalidates referencing channels when the integration is deleted", async () => {
+    channelInvalidations.length = 0;
+
+    const res = await request(app("developer")).delete(`${BASE}/sl_1`).set("x-test-user", "u1");
+
+    expect(res.status).toBe(204);
+    // Deletion removes the destination outright, whatever fields were touched.
+    expect(channelInvalidations).toHaveLength(1);
   });
 
   it("queues a test delivery", async () => {

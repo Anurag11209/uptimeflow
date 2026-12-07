@@ -416,6 +416,20 @@ export function createAlertChannelService(deps: {
       if (input.type !== undefined) data.type = input.type;
       if (input.config !== undefined) data.config = input.config as Prisma.JsonObject;
 
+      // Moving the destination invalidates any verification of the old one, in
+      // the SAME statement that moves it — so there is no instant where the row
+      // advertises a verified destination it has never tested. A rename does
+      // not qualify, and neither does a PATCH that re-sends an identical
+      // config: both would cost the operator a re-test for nothing.
+      const destinationMoved =
+        (input.type !== undefined && input.type !== existing.type) ||
+        (input.config !== undefined &&
+          !sameDestination(existing.config, input.config as Record<string, unknown>));
+      if (destinationMoved) {
+        data.verifiedAt = null;
+        data.destinationRevision = { increment: 1 };
+      }
+
       await prisma.alertChannel.update({ where: { id: channelId }, data });
 
       await auditLogs.log({
@@ -510,8 +524,8 @@ export function createAlertChannelService(deps: {
     async test(organizationId, channelId, actor) {
       const channel = await prisma.alertChannel.findFirst({
         where: { id: channelId, organizationId, deletedAt: null },
-        // updatedAt is the version of the configuration about to be tested.
-        select: { id: true, type: true, name: true, config: true, updatedAt: true },
+        // destinationRevision identifies the destination about to be tested.
+        select: { id: true, type: true, name: true, config: true, destinationRevision: true },
       });
       if (!channel) return null;
 
@@ -566,7 +580,7 @@ export function createAlertChannelService(deps: {
       const at = new Date();
       const verified = await recordChannelVerified(
         prisma,
-        { channelId, organizationId, configVersion: channel.updatedAt },
+        { channelId, organizationId, destinationRevision: channel.destinationRevision },
         at,
       );
 
@@ -674,6 +688,26 @@ export function createAlertChannelService(deps: {
 
     return { outcome: "queued", deliveryId: delivery.id, queuedAt: delivery.createdAt };
   }
+}
+
+/**
+ * Whether two channel configs describe the same destination.
+ *
+ * Key order is not meaningful in JSON, and PATCHing an unchanged config is
+ * common (the edit form submits every field), so a naive inequality check would
+ * unverify channels on edits that moved nothing.
+ */
+function sameDestination(a: unknown, b: unknown): boolean {
+  return canonicalJson(a) === canonicalJson(b);
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
 }
 
 /**

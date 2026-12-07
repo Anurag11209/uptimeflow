@@ -615,7 +615,16 @@ model AlertChannel {
   // encrypted at the application layer before persistence.
   config         Json
   enabled        Boolean          @default(true)
+  // Set only by a successful test send, and only against the destinationRevision
+  // that test exercised. Cleared in the same statement that moves the
+  // destination, so it can never describe a destination nobody has tested.
   verifiedAt     DateTime?
+  /// Monotonic counter advanced whenever the EFFECTIVE destination changes —
+  /// this channel's own config, or the endpoint/credential of an integration it
+  /// references. A test records the revision it sent to, and verification is a
+  /// conditional write against that revision, so a result that arrives after an
+  /// edit cannot vouch for the new destination.
+  destinationRevision Int         @default(0)
   createdById    String?
   updatedById    String?
   deletedById    String?

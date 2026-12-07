@@ -1,0 +1,13 @@
+-- Destination revision for alert channels.
+--
+-- `verifiedAt` alone cannot say WHICH destination was verified, so a test whose
+-- result landed after an edit used to stamp the replacement. This counter gives
+-- the destination an identity: it advances in the same statement that moves the
+-- destination (and clears verifiedAt with it), and a test send records the
+-- revision it actually exercised. Verification is then a conditional write
+-- against that revision, which the database evaluates atomically.
+--
+-- Existing rows start at 0 and keep whatever verifiedAt they already had: those
+-- stamps were made against the configuration still in the row, so they are not
+-- retroactively wrong.
+ALTER TABLE "alert_channels" ADD COLUMN "destinationRevision" INTEGER NOT NULL DEFAULT 0;

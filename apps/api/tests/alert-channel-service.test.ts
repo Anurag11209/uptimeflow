@@ -18,6 +18,7 @@ const mockRow = {
   config: { email: "ops@example.com" },
   enabled: true,
   verifiedAt: null,
+  destinationRevision: 0,
   createdAt: new Date("2026-01-01T00:00:00Z"),
   updatedAt: new Date("2026-01-01T00:00:00Z"),
   monitorBindings: [],
@@ -475,7 +476,7 @@ describe("test", () => {
         id: "chan_1",
         organizationId: "org_1",
         deletedAt: null,
-        updatedAt: mockRow.updatedAt,
+        destinationRevision: mockRow.destinationRevision,
       },
       data: { verifiedAt: result!.verifiedAt },
     });
@@ -603,7 +604,7 @@ describe("integration-backed channels (DISCORD, MICROSOFT_TEAMS, TELEGRAM)", () 
         id: "chan_1",
         organizationId: "org_1",
         deletedAt: null,
-        updatedAt: mockRow.updatedAt,
+        destinationRevision: mockRow.destinationRevision,
       },
       data: { verifiedAt: result!.verifiedAt },
     });
