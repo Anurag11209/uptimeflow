@@ -35,6 +35,28 @@ const CHANNEL_INTEGRATION_TYPE: Partial<Record<AlertChannelType, IntegrationType
   MICROSOFT_TEAMS: "MICROSOFT_TEAMS",
 };
 
+/** A channel's integration, as its type and id rather than a packed key. */
+export interface IntegrationRef {
+  type: IntegrationType;
+  id: string;
+}
+
+/**
+ * The integration a channel delivers through, structured.
+ *
+ * Separate from `channelIntegrationKey` because a caller that has to GROUP by
+ * integration type — batching one lookup per type across a page of monitors —
+ * needs the type back, and parsing it out of a packed string is how the mapping
+ * below ends up duplicated somewhere that can drift from it.
+ */
+export function channelIntegrationRef(type: AlertChannelType, config: unknown): IntegrationRef | null {
+  const integrationType = CHANNEL_INTEGRATION_TYPE[type];
+  if (!integrationType) return null;
+  const id = (config as { integrationId?: unknown } | null | undefined)?.integrationId;
+  if (typeof id !== "string" || id.trim().length === 0) return null;
+  return { type: integrationType, id: id.trim() };
+}
+
 /**
  * The integration a channel delivers through, or null if it is its own
  * destination and therefore cannot collide with a subscription.
@@ -54,9 +76,6 @@ export function channelIntegrationKey(
   type: AlertChannelType,
   config: unknown,
 ): IntegrationKey | null {
-  const integrationType = CHANNEL_INTEGRATION_TYPE[type];
-  if (!integrationType) return null;
-  const id = (config as { integrationId?: unknown } | null | undefined)?.integrationId;
-  if (typeof id !== "string" || id.trim().length === 0) return null;
-  return integrationKey(integrationType, id.trim());
+  const ref = channelIntegrationRef(type, config);
+  return ref ? integrationKey(ref.type, ref.id) : null;
 }

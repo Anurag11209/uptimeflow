@@ -1,16 +1,22 @@
 import { AppError, buildPage, encodeCursor, type Page } from "@backend-uptime/shared";
 import { Prisma } from "@backend-uptime/db";
 import type {
+  AlertChannelType,
   AssertionComparator,
   AssertionSource,
   CheckStatus,
   HttpMethod,
+  IntegrationType,
   MonitorHealth,
   MonitorState,
   MonitorType,
   PrismaClient,
   ProbeRegion,
 } from "@backend-uptime/db";
+// The same helper the alert dispatcher uses to decide whether a channel goes
+// through an integration. Shared on purpose: if coverage and routing disagreed
+// about what counts as integration-backed, the badge would be wrong again.
+import { channelIntegrationRef, integrationKey } from "@backend-uptime/monitoring";
 import { parseCursor } from "./cursor.js";
 import type { AuditLogService } from "./audit-log.service.js";
 import type { PlanLimitsService } from "./plan-limits.service.js";
@@ -237,7 +243,13 @@ const NOTIFICATION_ROUTE_SELECT = {
   // Deliberately unfiltered so `boundChannelIds` still lists what the edit form
   // has selected, including channels the operator has temporarily disabled.
   channels: {
-    select: { channelId: true, channel: { select: { enabled: true, deletedAt: true } } },
+    // `type` and `config` are what say whether this channel delivers through an
+    // integration, and which one. Without them a channel bound to a disabled
+    // integration counts as coverage the monitor does not have.
+    select: {
+      channelId: true,
+      channel: { select: { enabled: true, deletedAt: true, type: true, config: true } },
+    },
   },
   escalationPolicy: {
     select: { deletedAt: true, steps: { select: { targets: { select: { id: true } } } } },
@@ -252,17 +264,119 @@ const NOTIFICATION_ROUTE_SELECT = {
  * destroys trust in the badge; a missing badge merely fails to help.
  */
 type NotificationRouteRow = {
-  channels?: { channelId: string; channel?: { enabled: boolean; deletedAt: Date | null } }[];
+  channels?: {
+    channelId: string;
+    channel?: {
+      enabled: boolean;
+      deletedAt: Date | null;
+      // Optional for the same reason as `channel` itself: a narrower select, or
+      // a hand-rolled fake, will not have them, and a channel whose integration
+      // we never looked up must not be reported as reaching nobody.
+      type?: AlertChannelType;
+      config?: unknown;
+    };
+  }[];
   escalationPolicy?: { deletedAt: Date | null; steps: { targets: { id: string }[] }[] } | null;
 };
 
-function toNotificationRoute(row: NotificationRouteRow): MonitorNotificationRoute {
+/**
+ * Integration keys (`TYPE:id`) that can actually be delivered through right
+ * now: present, enabled, not soft-deleted, and owned by this organization.
+ *
+ * `undefined` means the lookup was not performed — never that nothing is live.
+ * See the note above `NotificationRouteRow`: a monitor whose integrations were
+ * never checked keeps its coverage.
+ */
+type LiveIntegrations = ReadonlySet<string>;
+
+/** Integration type → the Prisma delegate holding its rows. */
+const INTEGRATION_DELEGATES = {
+  SLACK: "slackIntegration",
+  DISCORD: "discordIntegration",
+  WEBHOOK: "webhookIntegration",
+  TELEGRAM: "telegramIntegration",
+  MICROSOFT_TEAMS: "msTeamsIntegration",
+} as const satisfies Record<IntegrationType, keyof PrismaClient>;
+
+/**
+ * Which of the integrations referenced across these monitors are live.
+ *
+ * ONE query per integration type actually referenced — at most five — for the
+ * whole page, however many monitors it holds. Resolving per monitor would be a
+ * query per monitor on the busiest list in the product.
+ *
+ * Scoped by `organizationId`: the ids come from channel config, so an unscoped
+ * read would let another tenant's integration vouch for this monitor's
+ * coverage.
+ */
+async function resolveLiveIntegrations(
+  prisma: PrismaClient,
+  organizationId: string,
+  rows: NotificationRouteRow[],
+): Promise<LiveIntegrations> {
+  const idsByType = new Map<IntegrationType, Set<string>>();
+  for (const row of rows) {
+    for (const binding of row.channels ?? []) {
+      const channel = binding.channel;
+      if (!channel || channel.type === undefined) continue;
+      const ref = channelIntegrationRef(channel.type, channel.config);
+      // null = EMAIL, or a legacy inline-url webhook: its own destination, with
+      // no integration that could be disabled out from under it.
+      if (!ref) continue;
+      let ids = idsByType.get(ref.type);
+      if (!ids) idsByType.set(ref.type, (ids = new Set()));
+      ids.add(ref.id);
+    }
+  }
+
+  const live = new Set<string>();
+  await Promise.all(
+    [...idsByType].map(async ([type, ids]) => {
+      const delegate = prisma[INTEGRATION_DELEGATES[type]] as unknown as {
+        findMany(args: unknown): Promise<{ id: string }[]>;
+      };
+      const found = await delegate.findMany({
+        where: { organizationId, id: { in: [...ids] }, enabled: true, deletedAt: null },
+        select: { id: true },
+      });
+      for (const r of found) live.add(integrationKey(type, r.id));
+    }),
+  );
+  return live;
+}
+
+/**
+ * Does this binding actually reach anyone?
+ *
+ * Every "unknown" answer is `true`, deliberately — see the note above
+ * `NotificationRouteRow`. The only `false` answers are states we positively
+ * established: the channel is off or deleted, or its integration is not live.
+ */
+function bindingCovers(
+  binding: NonNullable<NotificationRouteRow["channels"]>[number],
+  live: LiveIntegrations | undefined,
+): boolean {
+  const channel = binding.channel;
+  // Channel state not selected: the operator did bind something.
+  if (channel === undefined) return true;
+  if (!channel.enabled || channel.deletedAt !== null) return false;
+  // Type not selected — cannot tell whether an integration is involved.
+  if (channel.type === undefined) return true;
+  const ref = channelIntegrationRef(channel.type, channel.config);
+  // Its own destination: an email address or an inline webhook URL.
+  if (!ref) return true;
+  // Lookup not performed.
+  if (live === undefined) return true;
+  // Disabled, soft-deleted, another org's, or simply gone.
+  return live.has(integrationKey(ref.type, ref.id));
+}
+
+function toNotificationRoute(
+  row: NotificationRouteRow,
+  live?: LiveIntegrations,
+): MonitorNotificationRoute {
   const bindings = row.channels ?? [];
-  const activeChannelCount = bindings.filter(
-    // A binding whose channel state was not selected counts as covering: the
-    // operator did bind something, so this is not a monitor with no route.
-    (b) => b.channel === undefined || (b.channel.enabled && b.channel.deletedAt === null),
-  ).length;
+  const activeChannelCount = bindings.filter((b) => bindingCovers(b, live)).length;
   const policy = row.escalationPolicy ?? null;
   const hasEscalationRoute =
     policy !== null &&
@@ -355,7 +469,7 @@ type DetailRow = Prisma.MonitorGetPayload<{ select: typeof DETAIL_SELECT }>;
 
 // ─── Row → DTO mappers ────────────────────────────────────────────────────────
 
-function toListItem(row: ListRow): MonitorListItem {
+function toListItem(row: ListRow, live?: LiveIntegrations): MonitorListItem {
   return {
     id: row.id,
     name: row.name,
@@ -380,11 +494,11 @@ function toListItem(row: ListRow): MonitorListItem {
       status: c.status,
       checkedAt: c.checkedAt,
     })),
-    notificationRoute: toNotificationRoute(row),
+    notificationRoute: toNotificationRoute(row, live),
   };
 }
 
-function toDetail(row: DetailRow): MonitorDetail {
+function toDetail(row: DetailRow, live?: LiveIntegrations): MonitorDetail {
   return {
     id: row.id,
     name: row.name,
@@ -427,7 +541,7 @@ function toDetail(row: DetailRow): MonitorDetail {
       expected: a.expected,
     })),
     boundChannelIds: row.channels.map((c) => c.channelId),
-    notificationRoute: toNotificationRoute(row),
+    notificationRoute: toNotificationRoute(row, live),
   };
 }
 
@@ -523,7 +637,9 @@ export function createMonitorService(deps: {
       where: { id: monitorId, organizationId, deletedAt: null },
       select: DETAIL_SELECT,
     });
-    return row ? toDetail(row) : null;
+    if (!row) return null;
+    const live = await resolveLiveIntegrations(prisma, organizationId, [row]);
+    return toDetail(row, live);
   }
 
   return {
@@ -548,7 +664,13 @@ export function createMonitorService(deps: {
         select: LIST_SELECT,
       });
 
-      return buildPage(rows.map(toListItem), query.limit);
+      // One lookup per integration type for the WHOLE page, not per monitor.
+      const live = await resolveLiveIntegrations(prisma, organizationId, rows);
+
+      return buildPage(
+        rows.map((row) => toListItem(row, live)),
+        query.limit,
+      );
     },
 
     get: (organizationId, monitorId) => loadDetail(organizationId, monitorId),
