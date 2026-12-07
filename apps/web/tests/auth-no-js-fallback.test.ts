@@ -183,19 +183,55 @@ describe("the fallback routes", () => {
     expect(got.headers.get("location")).toBe("/sign-in");
   });
 
+  it("send each of the remaining three back to its own page, relatively", async () => {
+    const cases = [
+      ["@/app/reset-password/unsupported/route", "/reset-password?js=required"],
+      ["@/app/dashboard/settings/profile/unsupported/route", "/dashboard/settings/profile?js=required"],
+      ["@/app/dashboard/settings/security/unsupported/route", "/dashboard/settings/security?js=required"],
+    ] as const;
+
+    for (const [mod, target] of cases) {
+      const { POST } = await import(mod);
+      const res = await POST();
+      expect(res.status, `${mod}: not a 303`).toBe(303);
+      expect(res.headers.get("location"), `${mod}: wrong target`).toBe(target);
+      // Relative, for the same reason as sign-in above.
+      expect(res.headers.get("location"), `${mod}: absolute Location`).not.toMatch(/^https?:\/\//);
+    }
+  });
+
+  it("does not carry the reset token onward", async () => {
+    // The /reset-password url carries ?token=<reset token>. The fallback could
+    // echo it back so the user could retry in place, but that writes a
+    // credential into another request line. The page offers the emailed link or
+    // a fresh one instead, so the redirect must stay token-free.
+    const { POST, GET } = await import("@/app/reset-password/unsupported/route");
+    for (const res of [await POST(), await GET()]) {
+      expect(res.headers.get("location")).not.toMatch(/token/i);
+    }
+  });
+
   it("cannot read the submitted credentials, because they never receive them", async () => {
     // Structural, not behavioural: a handler that takes no request has no body
     // to read, so a password cannot reach a log from here however the handler
     // is later edited. It also means there is no redirect target to validate,
     // so these routes cannot become an open redirect.
-    const signIn = await import("@/app/sign-in/unsupported/route");
-    const signUp = await import("@/app/sign-up/unsupported/route");
-    for (const [name, handler] of [
-      ["sign-in POST", signIn.POST],
-      ["sign-in GET", signIn.GET],
-      ["sign-up POST", signUp.POST],
-      ["sign-up GET", signUp.GET],
-    ] as const) {
+    const mods = [
+      ["sign-in", await import("@/app/sign-in/unsupported/route")],
+      ["sign-up", await import("@/app/sign-up/unsupported/route")],
+      ["reset-password", await import("@/app/reset-password/unsupported/route")],
+      ["settings/profile", await import("@/app/dashboard/settings/profile/unsupported/route")],
+      ["settings/security", await import("@/app/dashboard/settings/security/unsupported/route")],
+    ] as const;
+    const handlers = mods.flatMap(([name, m]) => [
+      [`${name} POST`, m.POST],
+      [`${name} GET`, m.GET],
+    ] as const);
+    // Every fallback route in the app, so a new one cannot be added without
+    // this property going unchecked.
+    expect(handlers).toHaveLength(10);
+
+    for (const [name, handler] of handlers) {
       expect(handler.length, `${name} accepts an argument`).toBe(0);
     }
   });
