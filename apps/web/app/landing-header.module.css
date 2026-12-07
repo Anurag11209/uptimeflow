@@ -1,0 +1,69 @@
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: var(--color-ink);
+  color: var(--color-text);
+  border-bottom: 1px solid var(--color-line);
+}
+.bar {
+  max-width: 72rem;
+  margin: auto;
+  padding: 0 1.5rem;
+  min-height: 4.5rem;
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+}
+.brand, .actions, .nav, .signup {
+  display: flex;
+  align-items: center;
+}
+.brand {
+  gap: .65rem;
+  font: 700 1.4rem/1 var(--font-display);
+  letter-spacing: -.06em;
+}
+.mark {
+  display: grid;
+  place-items: center;
+  width: 2.15rem;
+  height: 2.15rem;
+  border-radius: .65rem;
+  background: var(--color-brand);
+  color: var(--color-ink);
+}
+.nav {
+  gap: 1.5rem;
+  padding-left: 2rem;
+  border-left: 1px solid var(--color-line);
+  color: var(--color-muted);
+}
+.actions { margin-left: auto; gap: 1.35rem; }
+.actions, .nav { font-size: .875rem; font-weight: 550; }
+.nav a, .actions a { padding-block: .65rem; }
+.nav a:hover, .signin:hover { color: var(--color-brand); }
+.signup {
+  gap: .55rem;
+  padding-inline: 1rem;
+  border-radius: .5rem;
+  background: var(--color-brand);
+  color: var(--color-ink);
+  font-weight: 650;
+}
+.signup:hover { background: #ffc354; }
+@media (max-width: 43rem) {
+  .bar { flex-wrap: wrap; gap: 0; padding: .75rem 1rem 0; }
+  .brand { font-size: 1.15rem; gap: .45rem; }
+  .actions { gap: .75rem; }
+  .actions, .nav { font-size: .8125rem; }
+  .signup { padding-inline: .7rem; }
+  .nav {
+    order: 1;
+    width: 100%;
+    margin-top: .6rem;
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px solid var(--color-line-soft);
+  }
+}
