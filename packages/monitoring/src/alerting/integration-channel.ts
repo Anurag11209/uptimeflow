@@ -1,4 +1,3 @@
-import type { AlertPayload } from "./transports.js";
 import { parseSlackChannelConfig } from "./slack.js";
 
 /**
@@ -57,33 +56,8 @@ export async function resolveIntegration<TRow>(
 }
 
 /**
- * Map an alert into the provider-agnostic event every message builder renders.
- * Identical mapping to the Slack transport's, so an incident reads the same
- * whichever channel it arrives on.
+ * Re-exported so every existing importer (webhook, discord, telegram, msteams)
+ * keeps its import path. The implementation moved to `alert-event.ts` to be
+ * shared with `slack.ts`, which previously carried a second copy that drifted.
  */
-export function toAlertEvent(
-  payload: AlertPayload,
-  webUrl: string,
-): {
-  event: "incident.opened" | "incident.resolved";
-  title: string;
-  summary?: string;
-  monitorName: string;
-  status: string;
-  severity?: string;
-  url: string;
-  timestamp: string;
-} {
-  const opened = payload.kind === "opened";
-  return {
-    event: opened ? "incident.opened" : "incident.resolved",
-    title: payload.title,
-    summary: payload.summary ?? undefined,
-    monitorName: payload.monitorName,
-    status: opened ? "DOWN" : "RESOLVED",
-    severity: payload.severity ?? undefined,
-    // Must match the Next.js route (apps/web/app/dashboard/incidents/[id]).
-    url: `${webUrl}/dashboard/incidents/${payload.incidentId}`,
-    timestamp: payload.occurredAt,
-  };
-}
+export { toAlertEvent } from "./alert-event.js";

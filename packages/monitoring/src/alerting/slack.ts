@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@backend-uptime/db";
 import { SlackNotifier, type FetchLike, type IntegrationEvent } from "@backend-uptime/notifications";
 import type { AlertPayload, AlertTransport } from "./transports.js";
+import { toAlertEvent } from "./alert-event.js";
 
 /**
  * SLACK alert-channel transport.
@@ -62,22 +63,12 @@ export async function resolveSlackWebhookUrl(
 }
 
 /**
- * Map an alert into the provider-agnostic event the Slack builder renders.
- * Mirrors `createIntegrationDispatcher.dispatchIncident` so an incident looks
- * the same whether it arrived via an alert channel or an org integration.
+ * Kept as a named export for its existing callers and tests, but now a thin
+ * delegate: it used to be a second copy of the mapping, and the copies drifted
+ * — the recovery-wording fix landed in neither. One implementation now.
  */
 export function toSlackAlertEvent(payload: AlertPayload, webUrl: string): IntegrationEvent {
-  const opened = payload.kind === "opened";
-  return {
-    event: opened ? "incident.opened" : "incident.resolved",
-    title: payload.title,
-    summary: payload.summary ?? undefined,
-    monitorName: payload.monitorName,
-    status: opened ? "DOWN" : "RESOLVED",
-    severity: payload.severity ?? undefined,
-    url: `${webUrl}/dashboard/incidents/${payload.incidentId}`,
-    timestamp: payload.occurredAt,
-  };
+  return toAlertEvent(payload, webUrl);
 }
 
 export interface SlackAlertTransportDeps {
