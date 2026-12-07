@@ -63,12 +63,16 @@ function makeP(
     findFirst?: unknown;
     updateCount?: number;
     /** null models an unknown / cross-org / soft-deleted Slack integration. */
-    slackIntegration?: { webhookUrl: string } | null;
+    slackIntegration?: { webhookUrl: string; enabled?: boolean } | null;
   } = {},
 ): PrismaClient {
   const findFirstResult = "findFirst" in overrides ? overrides.findFirst : mockRow;
   const slackIntegration =
-    "slackIntegration" in overrides ? overrides.slackIntegration : { webhookUrl: SLACK_WEBHOOK_URL };
+    "slackIntegration" in overrides
+      ? overrides.slackIntegration
+      // `enabled: true` by default: the column always exists in production, and
+      // a double that omitted it would never exercise the disabled path.
+      : { webhookUrl: SLACK_WEBHOOK_URL, enabled: true };
 
   return {
     alertChannel: {
@@ -91,14 +95,16 @@ function makeP(
     // The other integration-backed providers resolve through the same helper;
     // `slackIntegration: null` in overrides models "unresolvable" for all four.
     discordIntegration: {
-      findFirst: vi.fn(async () => (slackIntegration ? { webhookUrl: DISCORD_WEBHOOK_URL } : null)),
+      findFirst: vi.fn(async () => (slackIntegration ? { webhookUrl: DISCORD_WEBHOOK_URL, enabled: slackIntegration.enabled } : null)),
     },
     msTeamsIntegration: {
-      findFirst: vi.fn(async () => (slackIntegration ? { webhookUrl: TEAMS_WEBHOOK_URL } : null)),
+      findFirst: vi.fn(async () => (slackIntegration ? { webhookUrl: TEAMS_WEBHOOK_URL, enabled: slackIntegration.enabled } : null)),
     },
     telegramIntegration: {
       findFirst: vi.fn(async () =>
-        slackIntegration ? { botToken: TELEGRAM_BOT_TOKEN, chatId: TELEGRAM_CHAT_ID } : null,
+        slackIntegration
+          ? { botToken: TELEGRAM_BOT_TOKEN, chatId: TELEGRAM_CHAT_ID, enabled: slackIntegration.enabled }
+          : null,
       ),
     },
   } as unknown as PrismaClient;
@@ -391,7 +397,10 @@ describe("SLACK config validation", () => {
     await svc.create("org_1", { type: "SLACK", name: "Ops", config: SLACK_CONFIG }, actor);
     expect(prisma.slackIntegration.findFirst).toHaveBeenCalledWith({
       where: { id: SLACK_INTEGRATION_ID, organizationId: "org_1", deletedAt: null },
-      select: { webhookUrl: true },
+      // `enabled` is always selected, whatever the caller asked for: a disabled
+      // integration must not deliver, and the resolver cannot check a column it
+      // did not read.
+      select: { webhookUrl: true, enabled: true },
     });
   });
 
@@ -411,6 +420,38 @@ describe("SLACK config validation", () => {
       svc.create("org_1", { type: "SLACK", name: "Ops", config: SLACK_CONFIG }, actor),
     ).rejects.toThrow(/no longer exists/i);
     expect(prisma.alertChannel.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects a DISABLED integration, and says how to fix it", async () => {
+    // Fails fast rather than saving a channel that would never deliver. The
+    // org-wide fan-out already refused to use a disabled integration; this path
+    // used to deliver through it anyway.
+    const prisma = makeP({ slackIntegration: { webhookUrl: SLACK_WEBHOOK_URL, enabled: false } });
+    const svc = makeService(prisma);
+    await expect(
+      svc.create("org_1", { type: "SLACK", name: "Ops", config: SLACK_CONFIG }, actor),
+    ).rejects.toThrow(/is disabled/i);
+    expect(prisma.alertChannel.create).not.toHaveBeenCalled();
+  });
+
+  it("separates 'disabled' from 'does not exist' in what it tells the operator", async () => {
+    // Different remedies: re-enable, versus re-create or re-point.
+    const disabled = makeP({ slackIntegration: { webhookUrl: SLACK_WEBHOOK_URL, enabled: false } });
+    const missing = makeP({ slackIntegration: null });
+    await expect(
+      makeService(disabled).create("org_1", { type: "SLACK", name: "Ops", config: SLACK_CONFIG }, actor),
+    ).rejects.toThrow(/disabled/i);
+    await expect(
+      makeService(missing).create("org_1", { type: "SLACK", name: "Ops", config: SLACK_CONFIG }, actor),
+    ).rejects.toThrow(/no longer exists/i);
+  });
+
+  it("rejects an update that re-points a channel at a disabled integration", async () => {
+    const prisma = makeP({ slackIntegration: { webhookUrl: SLACK_WEBHOOK_URL, enabled: false } });
+    const svc = makeService(prisma);
+    await expect(
+      svc.update("org_1", "ch_1", { type: "SLACK", config: SLACK_CONFIG }, actor),
+    ).rejects.toThrow(/is disabled/i);
   });
 
   it("leaves other channel types permissive so existing rows keep saving", async () => {

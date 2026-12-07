@@ -10,4 +10,5 @@ export * from "./telegram.js";
 export * from "./msteams.js";
 export * from "./verification.js";
 export * from "./integration-key.js";
+export * from "./integration-lookup.js";
 export * from "./processor.js";
