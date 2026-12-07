@@ -1,8 +1,10 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useMemo, useState, type FormEvent } from "react";
 import { Mail, Trash2, UserPlus } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
+import { NoJsFallbackNotice } from "@/components/settings/no-js-notice";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -45,6 +47,10 @@ interface InvitationItem {
 }
 
 export default function MembersPage() {
+  // Set when a submission landed on this page's /unsupported fallback, i.e.
+  // a form was submitted before its handler was attached.
+  const bouncedWithoutJs = useSearchParams().get("js") === "required";
+
   const { data: activeOrg, me, isPending: orgPending } = useActiveOrg();
   const orgId = activeOrg?.organization.id;
   const role = activeOrg?.role;
@@ -188,6 +194,8 @@ export default function MembersPage() {
         </p>
       </div>
 
+      <NoJsFallbackNotice bounced={bouncedWithoutJs} what="Inviting a member" />
+
       {error ? <Alert tone="error">{error}</Alert> : null}
 
       {canManageMembers ? (
@@ -200,6 +208,13 @@ export default function MembersPage() {
           </div>
           <form
             onSubmit={invite}
+            // Without method and action the HTML default is GET to the current
+            // page, which serialises the invitee's email address and role into the
+            // query string, the address
+            // bar, history and the access log. onSubmit calls preventDefault, so
+            // once hydrated these are never used; they cover the window before.
+            method="post"
+            action="/dashboard/settings/members/unsupported"
             className="flex flex-col gap-4 p-5 sm:flex-row sm:items-end"
           >
             <div className="flex-1 space-y-2">

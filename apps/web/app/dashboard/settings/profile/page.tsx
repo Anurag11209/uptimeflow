@@ -153,7 +153,16 @@ export default function ProfilePage() {
 
   return (
     <div className="flex max-w-2xl flex-col gap-6">
-      <form onSubmit={onSaveProfile}>
+      <form
+        onSubmit={onSaveProfile}
+        // Without method and action the HTML default is GET to the current
+        // page, which serialises the display name and avatar url into the query
+        // string, the address
+        // bar, history and the access log. onSubmit calls preventDefault, so
+        // once hydrated these are never used; they cover the window before.
+        method="post"
+        action="/dashboard/settings/profile/unsupported"
+      >
         <Section title="Profile">
           <div className="flex items-center gap-4">
             <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-panel-2 text-lg text-muted">
@@ -189,7 +198,15 @@ export default function ProfilePage() {
         </Section>
       </form>
 
-      <form onSubmit={onChangeEmail}>
+      <form
+        onSubmit={onChangeEmail}
+        // Without method and action the HTML default is GET to the current
+        // page, which serialises the new email address into the query string, the address
+        // bar, history and the access log. onSubmit calls preventDefault, so
+        // once hydrated these are never used; they cover the window before.
+        method="post"
+        action="/dashboard/settings/profile/unsupported"
+      >
         <Section title="Email">
           <Field label="Current email" htmlFor="current-email">
             <div className="flex items-center gap-2">
@@ -218,12 +235,13 @@ export default function ProfilePage() {
         </Section>
       </form>
 
-      <NoJsFallbackNotice bounced={bouncedWithoutJs} what="Changing your password or email address" />
+      <NoJsFallbackNotice bounced={bouncedWithoutJs} what="Updating your profile, email address or password" />
 
       <form
         onSubmit={onChangePassword}
         // Without method and action the HTML default is GET to the current
-        // page, which serialises the current and new passwords into the query string, the address
+        // page, which serialises the current and new passwords into the query
+        // string, the address
         // bar, history and the access log. onSubmit calls preventDefault, so
         // once hydrated these are never used; they cover the window before.
         method="post"
