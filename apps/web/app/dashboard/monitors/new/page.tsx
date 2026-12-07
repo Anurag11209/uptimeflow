@@ -72,6 +72,7 @@ export default function NewMonitorPage() {
       </div>
 
       <MonitorForm
+        fallbackAction="/dashboard/monitors/new/unsupported"
         initial={defaultMonitorForm()}
         channels={channels.data?.items ?? []}
         policies={policies.data?.items ?? []}

@@ -24,6 +24,7 @@ import {
   type StatusPageListItem,
 } from "@/lib/status-pages";
 import { hasPermission } from "@backend-uptime/shared";
+import { NoJsBounce } from "@/components/settings/no-js-bounce";
 
 const PAGE_SIZE = 12;
 
@@ -93,6 +94,7 @@ export default function StatusPagesPage() {
 
   return (
     <div className="flex flex-col gap-6">
+      <NoJsBounce what="Creating a status page" />
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-[family-name:var(--font-display)] text-xl font-semibold text-text">

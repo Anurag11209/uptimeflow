@@ -34,6 +34,7 @@ import {
 } from "@/lib/monitors";
 import { SUPPORTED_MONITOR_TYPES } from "@/lib/monitors";
 import { hasPermission } from "@backend-uptime/shared";
+import { NoJsBounce } from "@/components/settings/no-js-bounce";
 
 /** Subtle left-border accent so row health reads before you even look at the badge. */
 function rowAccent(health: MonitorHealth): string {
@@ -135,6 +136,7 @@ export default function MonitorsPage() {
 
   return (
     <div className="flex flex-col gap-6">
+      <NoJsBounce what="Creating a monitor" />
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-[family-name:var(--font-display)] text-xl font-semibold text-text">

@@ -30,7 +30,15 @@ export function CommentForm({ orgId, incidentId }: { orgId: string; incidentId: 
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-2">
+    <form
+      onSubmit={onSubmit}
+      // Without method and action the HTML default is GET to the current
+      // page. An incident comment can quote a customer name, an internal hostname or a stack trace.
+      // onSubmit calls preventDefault, so once hydrated these are unused.
+      method="post"
+      action={`/dashboard/incidents/${incidentId}/unsupported`}
+      className="flex flex-col gap-2"
+    >
       <label htmlFor="incident-comment" className="sr-only">
         Add a comment
       </label>

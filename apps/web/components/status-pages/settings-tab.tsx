@@ -74,6 +74,7 @@ export function SettingsTab({
   return (
     <div className="flex flex-col gap-8">
       <StatusPageForm
+        fallbackAction={`/dashboard/status-pages/${page.id}/unsupported`}
         key={page.updatedAt}
         initial={formFromStatusPage(page)}
         submitLabel="Save changes"

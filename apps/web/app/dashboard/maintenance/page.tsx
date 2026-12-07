@@ -22,6 +22,7 @@ import {
   type CreateMaintenanceWindowInput,
 } from "@/lib/maintenance-windows";
 import type { MonitorListItem } from "@/lib/monitors";
+import { NoJsBounce } from "@/components/settings/no-js-bounce";
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /** Returns a datetime-local string (YYYY-MM-DDTHH:MM) offset by `hours` from now. */
@@ -125,7 +126,15 @@ function CreateWindowDialog({ orgId, onClose, onCreated }: CreateDialogProps) {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5 p-5">
+        <form
+          onSubmit={handleSubmit}
+          // Without method and action the HTML default is GET to the current
+          // page. A native GET silently discarded a maintenance window that had just been filled in.
+          // onSubmit calls preventDefault, so once hydrated these are unused.
+          method="post"
+          action="/dashboard/maintenance/unsupported"
+          className="space-y-5 p-5"
+        >
           {/* Title */}
           <div className="space-y-1.5">
             <Label htmlFor="mw-title">Title *</Label>
@@ -321,6 +330,7 @@ export default function MaintenanceWindowsPage() {
 
   return (
     <div className="space-y-6">
+      <NoJsBounce what="Scheduling a maintenance window" />
       {/* Header */}
       <header className="flex items-center justify-between gap-4">
         <div>
