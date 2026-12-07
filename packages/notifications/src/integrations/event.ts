@@ -12,6 +12,18 @@ export type IntegrationEventName =
   | "incident.resolved"
   | "maintenance.created"
   | "maintenance.updated"
+  /**
+   * Operator-triggered test of a single ALERT CHANNEL. Distinct from `test`
+   * below, which is the org-level INTEGRATION test: the two exercise different
+   * paths (alert queue + channel transport vs the integration dispatcher), and
+   * a receiver should be able to tell which surface asked.
+   *
+   * Crucially distinct from `incident.opened`: a test previously arrived under
+   * that name with status DOWN, so a receiver routing on the event — opening a
+   * ticket, waking an on-call engineer — could not tell a button press from a
+   * real outage.
+   */
+  | "alert.test"
   | "test";
 
 export interface IntegrationEvent {
@@ -55,6 +67,8 @@ const STYLES: Record<IntegrationEventName, Omit<EventStyle, "decimal">> = {
   "incident.resolved": { hex: GREEN, slackColor: "good", emoji: "🟢", label: "Incident resolved" },
   "maintenance.created": { hex: BLUE, slackColor: BLUE, emoji: "🛠️", label: "Maintenance scheduled" },
   "maintenance.updated": { hex: BLUE, slackColor: BLUE, emoji: "🛠️", label: "Maintenance updated" },
+  // Grey, never red: a test must not look like an incident at a glance either.
+  "alert.test": { hex: GREY, slackColor: GREY, emoji: "🧪", label: "Test alert" },
   test: { hex: GREY, slackColor: GREY, emoji: "✅", label: "Test notification" },
 };
 

@@ -29,6 +29,29 @@ import type { AlertPayload } from "./transports.js";
  * routed.
  */
 export function toAlertEvent(payload: AlertPayload, webUrl: string): IntegrationEvent {
+  if (payload.kind === "test") {
+    return {
+      // A distinct name, so a receiver routing on the event cannot mistake a
+      // button press for an outage. Previously this arrived as
+      // `incident.opened` with status DOWN.
+      event: "alert.test",
+      // Both set by the processor and already test-specific: "Test alert from
+      // <channel>" and "…No incident was created."
+      title: payload.title,
+      summary: payload.summary ?? undefined,
+      status: "TEST",
+      severity: payload.severity ?? undefined,
+      // `monitorName` is deliberately omitted: a channel test is not about a
+      // monitor, and naming one would invite a receiver to attribute it to a
+      // service that is perfectly healthy. The title names the channel.
+      //
+      // No incident exists either, so the link goes where the operator can act
+      // on the result instead of to an incident page that would 404.
+      url: `${webUrl}/dashboard/settings/alert-channels`,
+      timestamp: payload.occurredAt,
+    };
+  }
+
   const opened = payload.kind === "opened";
 
   return {

@@ -14,7 +14,15 @@ export const ALERT_JOB_NAME = "deliver";
  */
 export const ALERT_TEST_JOB_NAME = "deliver-test";
 
+/** Incident transitions. Deliberately excludes "test" so a real dispatch cannot claim to be one. */
 export type AlertKind = "opened" | "resolved";
+
+/**
+ * What a queued alert job can be. Widens AlertKind with the operator-triggered
+ * channel test, so the job on the queue is self-describing — a test job used to
+ * carry `kind: "opened"`, which is misleading data to debug a stuck queue with.
+ */
+export type AlertJobKind = AlertKind | "test";
 
 /** One notification delivery to dispatch (a single channel for one incident). */
 export interface AlertJobData {
@@ -23,7 +31,7 @@ export interface AlertJobData {
   incidentId: string | null;
   channelId: string;
   organizationId: string;
-  kind: AlertKind;
+  kind: AlertJobKind;
 }
 
 export type AlertQueue = Queue<AlertJobData>;

@@ -154,7 +154,8 @@ describe("test send — provider accepts", () => {
     // "TEST" drives the subject prefix, so it can never read as a real page.
     expect(sent[0]!.severity).toBe("TEST");
     expect(sent[0]!.title).toContain("Test alert");
-    expect(sent[0]!.kind).toBe("opened");
+    // Was "opened", which is how a test reached receivers as incident.opened.
+    expect(sent[0]!.kind).toBe("test");
     expect(sent[0]!.summary).toContain("No incident was created");
   });
 });

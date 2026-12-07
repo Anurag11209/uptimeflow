@@ -22,6 +22,9 @@ const CARD_COLOR: Record<IntegrationEventName, string> = {
   "incident.resolved": "Good",
   "maintenance.created": "Accent",
   "maintenance.updated": "Accent",
+  // Neutral, like `test`: an Adaptive Card for a test must not render in the
+  // Attention palette a real incident uses.
+  "alert.test": "Default",
   test: "Default",
 };
 
