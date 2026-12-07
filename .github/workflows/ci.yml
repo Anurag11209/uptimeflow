@@ -153,7 +153,7 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: http://localhost:4000
 
-      - name: Signup and sign-in browser regressions
+      - name: Auth browser regressions (signup, sign-in, resend)
         run: pnpm --filter @backend-uptime/web test:e2e
 
       - name: Upload failure artifacts
