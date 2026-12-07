@@ -192,6 +192,12 @@ jobs:
       - name: Validate
         run: terraform validate -no-color
 
+      # infra/terraform/tests/*.tftest.hcl. The AWS provider is mocked, so this
+      # needs no credentials or backend. `validate` cannot catch these: it treats
+      # root inputs as unknown, so a variable validation never fires there.
+      - name: Test
+        run: terraform test -no-color
+
   build:
     name: Build & push image
     runs-on: ubuntu-latest

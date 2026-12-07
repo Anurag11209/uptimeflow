@@ -46,6 +46,20 @@ and `production` via `environments/*.tfvars`.
 | `observability` | SNS alarm topic, CloudWatch alarms (ALB/ECS/RDS/Redis), dashboard |
 | `github_oidc` | GitHub Actions OIDC provider + least-privilege deploy role |
 
+## Tests
+
+`tests/*.tftest.hcl` run offline against a mocked AWS provider (no
+credentials, no backend), in CI and locally:
+
+```bash
+cd infra/terraform
+terraform init -backend=false
+terraform test
+```
+
+They cover rules `terraform validate` cannot reach, such as the alb module
+rejecting a missing or non-ACM `acm_certificate_arn` at plan time.
+
 ## Prerequisites (once per AWS account)
 
 1. **State bucket** — create the S3 backend bucket (private, versioned, encrypted).
