@@ -176,9 +176,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Must satisfy required_version in infra/terraform/versions.tf (>= 1.11.0,
+      # the first release where the S3 backend's use_lockfile is GA). Keep this
+      # pin and the version operators run for staging/production plans in step.
       - uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: "1.9.8"
+          terraform_version: "1.15.7"
 
       - name: Format check
         run: terraform fmt -check -recursive
