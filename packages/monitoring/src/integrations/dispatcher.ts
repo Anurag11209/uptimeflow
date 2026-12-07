@@ -1,6 +1,7 @@
 import type { IntegrationType, PrismaClient } from "@backend-uptime/db";
 import type { IntegrationEvent, IntegrationEventName } from "@backend-uptime/notifications";
 import { INTEGRATION_JOB_NAME, type IntegrationJobData } from "./queue.js";
+import { integrationKey, type IntegrationKey } from "../alerting/integration-key.js";
 
 /** Minimal queue surface (real BullMQ Queue satisfies it; tests pass a fake). */
 export interface IntegrationEnqueuer {
@@ -13,6 +14,22 @@ export interface IncidentDispatchContext {
   monitorId: string;
   monitorName: string;
   kind: "opened" | "resolved";
+  /**
+   * Integrations the monitor's alert channels have already delivered this
+   * transition to, mapped to the delivery that covers each — the `claims` of
+   * the AlertDispatchResult from the channel dispatch that ran just before this
+   * one.
+   *
+   * A subscription that matches one of these is recorded as SUPPRESSED instead
+   * of being sent: the endpoint is already being paged for this transition by a
+   * route the operator configured, and sending again is what made one outage
+   * arrive twice.
+   *
+   * Omitted (or empty) means no channel covered anything, so every subscription
+   * delivers — which is also the behaviour when alert channels are not
+   * configured at all.
+   */
+  claimedIntegrations?: ReadonlyMap<IntegrationKey, string>;
 }
 
 export interface EventDispatchContext {
@@ -85,11 +102,16 @@ export function createIntegrationDispatcher(deps: IntegrationDispatcherDeps): In
     eventName: string,
     dedupeBase: string,
     event: IntegrationEvent,
+    claimed?: ReadonlyMap<IntegrationKey, string>,
   ): Promise<number> {
     const targets = await targetsFor(organizationId);
     let enqueued = 0;
+    let suppressed = 0;
     for (const target of targets) {
       const dedupeKey = `${dedupeBase}:${target.type}:${target.id}`;
+      // Matched on (type, id), never on endpoint URL: two integrations sharing
+      // a URL are separate destinations the operator created separately.
+      const supersededBy = claimed?.get(integrationKey(target.type, target.id));
       // Idempotency: a unique dedupeKey means a replay collides and is skipped.
       let deliveryId: string;
       try {
@@ -99,7 +121,10 @@ export function createIntegrationDispatcher(deps: IntegrationDispatcherDeps): In
             integrationType: target.type,
             integrationId: target.id,
             event: eventName,
-            status: "PENDING",
+            // Written either way, so an operator looking at this integration's
+            // history can see the subscription matched and why it did not send.
+            status: supersededBy ? "SUPPRESSED" : "PENDING",
+            supersededByDeliveryId: supersededBy ?? null,
             dedupeKey,
           },
           select: { id: true },
@@ -108,6 +133,10 @@ export function createIntegrationDispatcher(deps: IntegrationDispatcherDeps): In
       } catch {
         continue; // dedupeKey already exists — already dispatched.
       }
+      if (supersededBy) {
+        suppressed++;
+        continue; // evidence recorded; the alert channel is sending this one
+      }
       await deps.queue.add(
         INTEGRATION_JOB_NAME,
         { deliveryId, integrationType: target.type, integrationId: target.id, organizationId, event },
@@ -115,7 +144,7 @@ export function createIntegrationDispatcher(deps: IntegrationDispatcherDeps): In
       );
       enqueued++;
     }
-    deps.logger?.info({ organizationId, event: eventName, enqueued }, "integrations dispatched");
+    deps.logger?.info({ organizationId, event: eventName, enqueued, suppressed }, "integrations dispatched");
     return enqueued;
   }
 
@@ -160,7 +189,13 @@ export function createIntegrationDispatcher(deps: IntegrationDispatcherDeps): In
         url: `${webUrl}/dashboard/incidents/${ctx.incidentId}`,
         timestamp: new Date().toISOString(),
       };
-      return fanOut(ctx.organizationId, `incident.${ctx.kind}`, `incident:${ctx.incidentId}:${ctx.kind}`, event);
+      return fanOut(
+        ctx.organizationId,
+        `incident.${ctx.kind}`,
+        `incident:${ctx.incidentId}:${ctx.kind}`,
+        event,
+        ctx.claimedIntegrations,
+      );
     },
   };
 }

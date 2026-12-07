@@ -604,6 +604,11 @@ enum NotificationStatus {
   DELIVERED
   FAILED
   BOUNCED
+  /// This route matched, but another route already covered the same
+  /// (organization, integration) for this transition. Recorded rather than
+  /// dropped: the operator configured two routes and is entitled to see that
+  /// both matched. Nothing was sent, so no attempt was made.
+  SUPPRESSED
 }
 
 model AlertChannel {
@@ -666,6 +671,11 @@ model NotificationDelivery {
   lastError         String?
   sentAt            DateTime?
   deliveredAt       DateTime?
+  /// When status is SUPPRESSED, the delivery that covered this
+  /// (organization, integration) instead. A soft reference across the two
+  /// delivery tables — the two routes write different tables, and the pointer
+  /// has to survive either row being pruned — so deliberately no FK.
+  supersededByDeliveryId String?       @db.Uuid
   createdAt         DateTime           @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -1265,6 +1275,8 @@ enum IntegrationDeliveryStatus {
   SUCCESS
   FAILED
   DEAD // retries exhausted (dead-letter)
+  /// See NotificationStatus.SUPPRESSED — same meaning on the subscription route.
+  SUPPRESSED
 }
 
 model SlackIntegration {
@@ -1397,6 +1409,8 @@ model IntegrationDelivery {
   // Idempotency key: one delivery row per (integration, event-instance).
   dedupeKey       String?                   @unique
   sentAt          DateTime?
+  /// See NotificationDelivery.supersededByDeliveryId.
+  supersededByDeliveryId String?            @db.Uuid
   createdAt       DateTime                  @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
