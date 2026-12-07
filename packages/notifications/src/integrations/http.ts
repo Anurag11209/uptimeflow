@@ -7,6 +7,14 @@ export interface DeliveryResult {
   /** HTTP status, or 0 on a network/timeout error. */
   status: number;
   error?: string;
+  /**
+   * Value of the receiver's `x-message-id` response header, when it sends one.
+   * Customer webhook receivers use it to hand back their own id for the
+   * delivery, which we store on NotificationDelivery.providerMessageId so an
+   * operator can correlate our record with theirs. Null when absent — most
+   * receivers send nothing.
+   */
+  messageId?: string | null;
 }
 
 /** Subset of the WHATWG fetch signature, so tests can inject a stub. */
@@ -19,7 +27,13 @@ export type FetchLike = (
     signal?: AbortSignal;
     redirect?: "follow" | "error" | "manual";
   },
-) => Promise<{ status: number; ok: boolean; text(): Promise<string> }>;
+) => Promise<{
+  status: number;
+  ok: boolean;
+  text(): Promise<string>;
+  /** Optional: a real Response has it, a minimal test stub may not. */
+  headers?: { get(name: string): string | null };
+}>;
 
 export interface PostJsonOptions {
   headers?: Record<string, string>;
@@ -30,6 +44,23 @@ export interface PostJsonOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+
+/** Receivers hand back their own id here; both transports surface it. */
+const MESSAGE_ID_HEADER = "x-message-id";
+
+/** Read x-message-id from a WHATWG-style Headers object. */
+function messageIdFromFetch(headers: { get(name: string): string | null } | undefined): string | null {
+  const value = headers?.get(MESSAGE_ID_HEADER);
+  return value && value.length > 0 ? value : null;
+}
+
+/** Read x-message-id from Node's IncomingHttpHeaders (keys are lowercased). */
+function messageIdFromNode(headers: Record<string, string | string[] | undefined>): string | null {
+  const raw = headers[MESSAGE_ID_HEADER];
+  // A repeated header arrives as an array; the first value is the id.
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
 
 /**
  * POST a JSON body and normalize the outcome into a DeliveryResult. Never
@@ -91,7 +122,9 @@ export async function postRaw(
         signal: controller.signal,
         redirect: "error",
       });
-      if (res.ok) return { ok: true, status: res.status };
+      if (res.ok) {
+        return { ok: true, status: res.status, messageId: messageIdFromFetch(res.headers) };
+      }
       const text = await res.text().catch(() => "");
       return { ok: false, status: res.status, error: text.slice(0, 500) || `HTTP ${res.status}` };
     } catch (err) {
@@ -133,7 +166,7 @@ export async function postRaw(
           const status = res.statusCode ?? 0;
           const ok = status >= 200 && status < 300;
           if (ok) {
-            resolve({ ok: true, status });
+            resolve({ ok: true, status, messageId: messageIdFromNode(res.headers) });
           } else {
             resolve({ ok: false, status, error: text.slice(0, 500) || `HTTP ${status}` });
           }
