@@ -74,3 +74,88 @@ describe("WebhookNotifier", () => {
     expect(result.status).toBe(500);
   });
 });
+
+// ─── sendRaw + x-message-id ───────────────────────────────────────────────────
+
+/**
+ * `sendRaw` exists for alert channels that store a raw endpoint rather than
+ * referencing a WebhookIntegration. Those predate the integration model, carry
+ * no secret, and their receivers were built against an unsigned, un-enveloped
+ * body — so this path must send the caller's bytes untouched while still going
+ * through the shared `postRaw` protections.
+ */
+describe("WebhookNotifier.sendRaw", () => {
+  function stub(opts: { messageId?: string | null; status?: number } = {}) {
+    const calls: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
+    const fetchImpl: FetchLike = async (url, init) => {
+      calls.push({ url, headers: init.headers, body: init.body });
+      const status = opts.status ?? 200;
+      return {
+        ok: status >= 200 && status < 300,
+        status,
+        text: async () => "",
+        headers: {
+          get: (name: string) =>
+            name.toLowerCase() === "x-message-id" ? (opts.messageId ?? null) : null,
+        },
+      };
+    };
+    return { calls, fetchImpl };
+  }
+
+  it("sends the caller's bytes verbatim with no signature or event headers", async () => {
+    const { calls, fetchImpl } = stub();
+    const body = JSON.stringify({ kind: "opened", title: "Acme API is down" });
+
+    const result = await WebhookNotifier.sendRaw("https://legacy.test/hook", body, { fetchImpl });
+
+    expect(result.ok).toBe(true);
+    expect(calls[0]!.body).toBe(body);
+    expect(calls[0]!.headers[SIGNATURE_HEADER]).toBeUndefined();
+    expect(calls[0]!.headers[EVENT_HEADER]).toBeUndefined();
+    expect(calls[0]!.headers[TIMESTAMP_HEADER]).toBeUndefined();
+    // Still announced as JSON by the shared helper.
+    expect(calls[0]!.headers["content-type"]).toBe("application/json");
+  });
+
+  it("surfaces the receiver's x-message-id", async () => {
+    const { fetchImpl } = stub({ messageId: "rcv-42" });
+    const result = await WebhookNotifier.sendRaw("https://legacy.test/hook", "{}", { fetchImpl });
+    expect(result.messageId).toBe("rcv-42");
+  });
+
+  it("reports no message id when the receiver sends none, or sends it empty", async () => {
+    const absent = stub();
+    expect(
+      (await WebhookNotifier.sendRaw("https://legacy.test/hook", "{}", { fetchImpl: absent.fetchImpl }))
+        .messageId,
+    ).toBeNull();
+
+    const blank = stub({ messageId: "" });
+    expect(
+      (await WebhookNotifier.sendRaw("https://legacy.test/hook", "{}", { fetchImpl: blank.fetchImpl }))
+        .messageId,
+    ).toBeNull();
+  });
+
+  it("does not report a message id on a failed delivery", async () => {
+    const { fetchImpl } = stub({ messageId: "rcv-42", status: 500 });
+    const result = await WebhookNotifier.sendRaw("https://legacy.test/hook", "{}", { fetchImpl });
+    expect(result.ok).toBe(false);
+    expect(result.messageId).toBeUndefined();
+  });
+
+  it("still applies the shared SSRF guard before any request", async () => {
+    const { calls, fetchImpl } = stub();
+    const result = await WebhookNotifier.sendRaw("file:///etc/passwd", "{}", { fetchImpl });
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("signed sends also surface the receiver's x-message-id", async () => {
+    const { fetchImpl } = stub({ messageId: "rcv-signed" });
+    const result = await WebhookNotifier.send("https://acme.test/hook", SECRET, event, { fetchImpl });
+    expect(result.messageId).toBe("rcv-signed");
+  });
+});
