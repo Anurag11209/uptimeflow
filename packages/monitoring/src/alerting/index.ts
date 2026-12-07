@@ -1,6 +1,7 @@
 export * from "./queue.js";
 export * from "./dispatcher.js";
 export * from "./transports.js";
+export * from "./alert-event.js";
 export * from "./slack.js";
 export * from "./webhook.js";
 export * from "./integration-channel.js";

@@ -125,9 +125,13 @@ describe("toSlackAlertEvent", () => {
     });
   });
 
-  it("maps a resolved alert to incident.resolved / RESOLVED", () => {
+  it("maps a resolved alert to incident.resolved / RESOLVED, with recovery wording", () => {
     const event = toSlackAlertEvent({ ...payload, kind: "resolved" }, "https://app.test");
     expect(event).toMatchObject({ event: "incident.resolved", status: "RESOLVED" });
+    // This case used to stop at event + status, so a recovery kept the stored
+    // "is down" headline and the original connect error.
+    expect(event.title).toBe("Acme API has recovered");
+    expect(event.summary).not.toContain("ECONNREFUSED");
   });
 
   it("builds an incident deep link into the dashboard route", () => {

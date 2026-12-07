@@ -81,10 +81,14 @@ describe("toAlertEvent", () => {
     });
   });
 
-  it("maps resolved → incident.resolved / RESOLVED", () => {
+  it("maps resolved → incident.resolved / RESOLVED, with recovery wording", () => {
+    // Asserting only event + status is what let the stale-title bug ship: the
+    // headline and body come from title/summary, which this case ignored.
+    // Fuller coverage lives in recovery-messages.test.ts.
     expect(toAlertEvent({ ...payload, kind: "resolved" }, "https://app.test")).toMatchObject({
       event: "incident.resolved",
       status: "RESOLVED",
+      title: "Acme API has recovered",
     });
   });
 });
