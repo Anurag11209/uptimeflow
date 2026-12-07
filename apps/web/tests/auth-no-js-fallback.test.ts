@@ -131,6 +131,43 @@ describe("the sign-in form, specifically", () => {
   });
 });
 
+describe("the resend-verification control on sign-in", () => {
+  const source = read("app/sign-in/page.tsx");
+
+  it("is offered only for an unverified address, never for a bad password", () => {
+    // The server returns 401 for a wrong password and 403 only once the
+    // password checks out (verified against the real API: 401
+    // INVALID_EMAIL_OR_PASSWORD vs 403 EMAIL_NOT_VERIFIED, and 401 for an
+    // address that does not exist). Keying the offer on 403 is therefore what
+    // stops this form becoming a way to mail anyone whose address is
+    // registered, or to confirm that an address exists at all.
+    expect(source).toMatch(/status === 403/);
+    expect(source).toMatch(/setUnverified\(true\)/);
+    expect(source).not.toMatch(/status === 401[\s\S]{0,120}setUnverified\(true\)/);
+  });
+
+  it("sends an ABSOLUTE callbackURL on the web origin", () => {
+    // A relative callbackURL resolves against the API origin, not the web app.
+    // The account still verifies, but the user is dropped on a raw JSON 404
+    // from the API — measured. This one argument is the difference between a
+    // working link and a broken landing, so it is asserted rather than assumed.
+    expect(source).toMatch(/callbackURL:\s*`\$\{window\.location\.origin\}\/verify-email`/);
+  });
+
+  it("drops the offer when the address is edited", () => {
+    // The link goes to whatever is in the field, so a changed address must
+    // invalidate both the warning and any "sent" state.
+    const onChange = source.slice(source.indexOf('id="email"'), source.indexOf('placeholder="you@company.com"'));
+    expect(onChange).toMatch(/setUnverified\(false\)/);
+    expect(onChange).toMatch(/setResend\("idle"\)/);
+  });
+
+  it("names the rate-limited case rather than failing silently", () => {
+    expect(source).toMatch(/status === 429/);
+    expect(source).toMatch(/Too many attempts/i);
+  });
+});
+
 describe("the fallback routes", () => {
   it("send sign-in back to the form with an explanation, via a relative 303", async () => {
     const { POST, GET } = await import("@/app/sign-in/unsupported/route");

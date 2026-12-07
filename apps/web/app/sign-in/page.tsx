@@ -18,6 +18,13 @@ export default function SignInPage() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
+  // Shown after a sign-in rejected for an unverified address. Kept separate
+  // from `error` because this state is not a dead end any more — it carries its
+  // own copy and the control that resolves it.
+  const [unverified, setUnverified] = useState(false);
+  const [resend, setResend] = useState<"idle" | "sending" | "sent">("idle");
+  const [resendError, setResendError] = useState<string | null>(null);
+
   // Set when a submission landed on /sign-in/unsupported, i.e. the form was
   // submitted before this handler existed. Read during the server render too,
   // so the explanation is in the HTML for a reader with no JavaScript at all.
@@ -26,6 +33,8 @@ export default function SignInPage() {
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
+    setUnverified(false);
+    setResendError(null);
     setPending(true);
 
     const { error: signInError } = await authClient.signIn.email({
@@ -36,9 +45,11 @@ export default function SignInPage() {
     if (signInError) {
       setPending(false);
       if (signInError.status === 403) {
-        setError(
-          "Your email address is not verified yet. Check your inbox for the verification link.",
-        );
+        // Reached only with the CORRECT password — Better Auth checks
+        // credentials before the verification gate — so offering to resend here
+        // neither confirms an address to a stranger nor lets one be used to
+        // send mail to someone else.
+        setUnverified(true);
         return;
       }
       setError(signInError.message ?? "Invalid email or password.");
@@ -49,6 +60,33 @@ export default function SignInPage() {
     // plugin redirects to /two-factor instead.
     router.push("/dashboard");
     router.refresh();
+  }
+
+  async function onResendVerification() {
+    setResendError(null);
+    setResend("sending");
+
+    const { error: sendError } = await authClient.sendVerificationEmail({
+      email,
+      // Absolute, and the same destination the signup form uses. A RELATIVE
+      // callbackURL resolves against the API origin, not the web app: the
+      // account still verifies, but the user is then dropped on a raw JSON 404
+      // from the API (`Route GET / does not exist`). Measured — this argument
+      // is the difference between a working link and a broken landing.
+      callbackURL: `${window.location.origin}/verify-email`,
+    });
+
+    if (sendError) {
+      setResend("idle");
+      setResendError(
+        sendError.status === 429
+          ? "Too many attempts. Wait a minute, then try again."
+          : (sendError.message ?? "We could not send the link just now. Try again in a moment."),
+      );
+      return;
+    }
+
+    setResend("sent");
   }
 
   async function onSocial(provider: "github" | "google") {
@@ -98,6 +136,38 @@ export default function SignInPage() {
           </Alert>
         ) : null}
 
+        {unverified ? (
+          <Alert tone="warning">
+            <p className="font-medium">Your email address is not verified yet.</p>
+
+            {resend === "sent" ? (
+              <p className="mt-1">
+                We sent a new verification link to {email}. It is valid for one
+                hour — open it, and you will be signed in.
+              </p>
+            ) : (
+              <>
+                <p className="mt-1">
+                  The link from when you signed up may have expired, or never
+                  arrived. Send yourself a fresh one.
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="mt-3"
+                  loading={resend === "sending"}
+                  onClick={onResendVerification}
+                >
+                  Email me a new link
+                </Button>
+              </>
+            )}
+
+            {resendError ? <p className="mt-2 font-medium">{resendError}</p> : null}
+          </Alert>
+        ) : null}
+
         <noscript>
           <Alert tone="error">
             Signing in needs JavaScript, which is turned off in this browser.
@@ -115,7 +185,14 @@ export default function SignInPage() {
             autoComplete="username"
             required
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              // The link would go to whatever is in this field, so a changed
+              // address invalidates both the warning and any "sent" state.
+              setUnverified(false);
+              setResend("idle");
+              setResendError(null);
+            }}
             placeholder="you@company.com"
           />
         </div>
