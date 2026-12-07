@@ -95,12 +95,39 @@ describe("emailAlertTransport", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("renders the resolved kind for a recovery alert", async () => {
+  // Regression cover for the recovery email reading as a fresh outage.
+  //
+  // The previous version of this test set `summary: null`, which made it pass
+  // against the broken code: with no summary the transport fell through to a
+  // `Monitor <name> is resolved.` fallback, so "resolved" appeared in the body
+  // by accident. `pipeline.ts` always writes a non-empty summary string, so
+  // that state is unreachable in production and the test guarded nothing.
+  it("distinguishes a recovery email from the outage email", async () => {
     const { sender, sent } = mockSender();
-    await emailAlertTransport(sender, "https://app.test")(
-      channel,
-      { ...payload, summary: null, kind: "resolved" },
-    );
-    expect(sent[0]!.text).toContain("resolved");
+    const send = emailAlertTransport(sender, "https://app.test");
+
+    await send(channel, payload);
+    await send(channel, { ...payload, kind: "resolved" });
+
+    const [outage, recovery] = sent;
+
+    expect(outage!.subject).toBe("[MAJOR] Acme API is down");
+    expect(outage!.text).toContain("connect ECONNREFUSED");
+
+    expect(recovery!.subject).toBe("[RESOLVED] Acme API has recovered");
+    expect(recovery!.subject).not.toBe(outage!.subject);
+    // The open-time error must not resurface in a recovery notice.
+    expect(recovery!.text).not.toContain("connect ECONNREFUSED");
+    expect(recovery!.text).not.toContain("is down");
+  });
+
+  it("still marks a recovery RESOLVED when the incident had no severity", async () => {
+    const { sender, sent } = mockSender();
+    await emailAlertTransport(sender, "https://app.test")(channel, {
+      ...payload,
+      kind: "resolved",
+      severity: null,
+    });
+    expect(sent[0]!.subject).toBe("[RESOLVED] Acme API has recovered");
   });
 });

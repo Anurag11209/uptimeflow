@@ -29,12 +29,34 @@ export function emailAlertTransport(sender: EmailSender, webUrl: string): AlertT
     const recipients = cfg.recipients ?? (cfg.email ? [cfg.email] : []);
     if (recipients.length === 0) throw new Error("EMAIL channel is missing email/recipients.");
 
+    // `payload.title`/`severity`/`summary` are read off the incident row, which
+    // was written when the incident OPENED and is never rewritten on resolve
+    // (pipeline.ts openIncident). Passing them through verbatim made a recovery
+    // email byte-identical to the outage one: subject "[MAJOR] <name> is down"
+    // and a body quoting the original connect error, for an incident that had
+    // just been marked RESOLVED. Indistinguishable from a fresh outage.
+    //
+    // So branch on `kind`, the way every other transport already does — see
+    // `toSlackAlertEvent` (alerting/slack.ts) and the opened/resolved title in
+    // integrations/dispatcher.ts, whose "<name> has recovered" wording this
+    // deliberately matches so one incident reads the same on every channel.
+    //
+    // The `incident` template is kept (rather than the unused `alert` one)
+    // because `alert` requires an `organizationName` that AlertPayload does not
+    // carry, and the template is shared with the escalation pager.
+    const resolved = payload.kind === "resolved";
+
     const rendered = renderEmail({
       template: "incident",
       to: recipients.join(","),
-      incidentTitle: payload.title,
-      severity: payload.severity ?? "unknown",
-      description: payload.summary ?? `Monitor ${payload.monitorName} is ${payload.kind}.`,
+      incidentTitle: resolved ? `${payload.monitorName} has recovered` : payload.title,
+      // Drives the subject prefix: "[RESOLVED] …" vs "[MAJOR] …".
+      severity: resolved ? "RESOLVED" : (payload.severity ?? "unknown"),
+      // Never reuse the open-time summary on a recovery — that is the stale
+      // error that made the two emails read identically.
+      description: resolved
+        ? `${payload.monitorName} is responding normally again. Recovery confirmed at ${payload.occurredAt}.`
+        : (payload.summary ?? `Monitor ${payload.monitorName} is down.`),
       // Must match the Next.js route (apps/web/app/dashboard/incidents/[id]).
       statusPageUrl: `${origin}/dashboard/incidents/${payload.incidentId}`,
     });
