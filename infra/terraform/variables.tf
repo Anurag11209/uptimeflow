@@ -15,6 +15,16 @@ variable "environment" {
   }
 }
 
+variable "allowed_account_ids" {
+  description = "AWS account IDs this environment may be applied to. Required, no default: the AWS provider refuses to plan or apply with credentials for any other account. Give each environment its own account."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.allowed_account_ids) > 0 && alltrue([for id in var.allowed_account_ids : can(regex("^[0-9]{12}$", id))])
+    error_message = "allowed_account_ids must list at least one 12-digit AWS account ID, e.g. [\"123456789012\"]. Set it in environments/<env>.tfvars."
+  }
+}
+
 variable "aws_region" {
   description = "AWS region for all resources (SES domain is verified here too)."
   type        = string

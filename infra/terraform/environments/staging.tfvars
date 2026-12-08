@@ -3,6 +3,9 @@
 environment = "staging"
 aws_region  = "us-east-1"
 
+# The only account staging may be applied to (provider allowed_account_ids).
+allowed_account_ids = ["357768534604"]
+
 az_count           = 2
 single_nat_gateway = true
 

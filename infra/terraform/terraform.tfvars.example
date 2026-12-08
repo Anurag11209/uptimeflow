@@ -5,6 +5,10 @@
 environment = "production"
 aws_region  = "us-east-1"
 
+# REQUIRED: the AWS account(s) this environment may be applied to. Terraform
+# refuses to plan or apply with credentials for any other account.
+allowed_account_ids = [] # e.g. ["123456789012"]
+
 domain_name = "uptimeflow.in"
 web_domain  = "app.uptimeflow.in"
 api_domain  = "api.uptimeflow.in"
