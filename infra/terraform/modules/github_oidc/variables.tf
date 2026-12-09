@@ -13,6 +13,17 @@ variable "github_repo" {
   type        = string
 }
 
+variable "deploy_branch" {
+  description = "Branch whose push-triggered workflow runs may assume the deploy role (matched exactly against the OIDC sub claim)."
+  type        = string
+  default     = "main"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._/-]+$", var.deploy_branch))
+    error_message = "deploy_branch must be a literal branch name without wildcards."
+  }
+}
+
 variable "ecr_repository_arns" {
   description = "ARNs of the ECR repositories CI is allowed to push images to."
   type        = list(string)
