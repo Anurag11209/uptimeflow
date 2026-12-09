@@ -59,8 +59,9 @@ data "aws_iam_policy_document" "assume_role" {
 }
 
 resource "aws_iam_role" "deploy" {
-  name               = "${var.name_prefix}-gha-deploy"
-  assume_role_policy = data.aws_iam_policy_document.assume_role.json
+  name                 = "${var.name_prefix}-gha-deploy"
+  assume_role_policy   = data.aws_iam_policy_document.assume_role.json
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 ###############################################################################

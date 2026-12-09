@@ -10,8 +10,9 @@ data "aws_iam_policy_document" "ecs_tasks_assume" {
 
 # ── Execution role (used by the ECS agent to pull images, read secrets, log) ──
 resource "aws_iam_role" "execution" {
-  name               = "${var.name_prefix}-ecs-execution"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+  name                 = "${var.name_prefix}-ecs-execution"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume.json
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 resource "aws_iam_role_policy_attachment" "execution_managed" {
@@ -35,8 +36,9 @@ resource "aws_iam_role_policy" "execution_secrets" {
 
 # ── API task role ─────────────────────────────────────────────────────
 resource "aws_iam_role" "api_task" {
-  name               = "${var.name_prefix}-api-task"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+  name                 = "${var.name_prefix}-api-task"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume.json
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 data "aws_iam_policy_document" "api_task" {
@@ -55,8 +57,9 @@ resource "aws_iam_role_policy" "api_task" {
 
 # ── Worker task role (sends email + archives audit logs to S3) ─────────
 resource "aws_iam_role" "worker_task" {
-  name               = "${var.name_prefix}-worker-task"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+  name                 = "${var.name_prefix}-worker-task"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume.json
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 data "aws_iam_policy_document" "worker_task" {
@@ -80,6 +83,7 @@ resource "aws_iam_role_policy" "worker_task" {
 
 # ── Web task role (no AWS API access needed) ───────────────────────────
 resource "aws_iam_role" "web_task" {
-  name               = "${var.name_prefix}-web-task"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+  name                 = "${var.name_prefix}-web-task"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume.json
+  permissions_boundary = var.permissions_boundary_arn
 }

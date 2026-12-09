@@ -128,3 +128,8 @@ variable "worker_memory" { type = number }
 variable "worker_desired_count" { type = number }
 variable "worker_min_count" { type = number }
 variable "worker_max_count" { type = number }
+
+variable "permissions_boundary_arn" {
+  description = "ARN of the IAM policy set as the permissions boundary on every role this module creates."
+  type        = string
+}

@@ -5,6 +5,7 @@ aws_region  = "us-east-1"
 # REQUIRED before the first plan: production's own AWS account, which must not
 # be staging's (357768534604). Plans refuse to run until this is set.
 # allowed_account_ids = ["<production account id>"]
+# iam_permissions_boundary_arn = "arn:aws:iam::<production account id>:policy/uptimeflow-production-workload-boundary"
 
 # Networking — 3 AZs, one NAT per AZ for HA egress.
 az_count           = 3

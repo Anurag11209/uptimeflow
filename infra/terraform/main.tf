@@ -56,20 +56,21 @@ module "secrets" {
 module "rds" {
   source = "./modules/rds"
 
-  name_prefix           = local.name_prefix
-  vpc_id                = module.network.vpc_id
-  subnet_ids            = module.network.private_subnet_ids
-  security_group_id     = module.security.rds_sg_id
-  instance_class        = var.db_instance_class
-  allocated_storage     = var.db_allocated_storage
-  max_allocated_storage = var.db_max_allocated_storage
-  multi_az              = var.db_multi_az
-  backup_retention_days = var.db_backup_retention_days
-  deletion_protection   = var.enable_deletion_protection
-  database_name         = var.db_name
-  master_username       = var.db_username
-  monitoring_interval   = var.db_monitoring_interval
-  performance_insights  = var.db_performance_insights
+  name_prefix              = local.name_prefix
+  permissions_boundary_arn = var.iam_permissions_boundary_arn
+  vpc_id                   = module.network.vpc_id
+  subnet_ids               = module.network.private_subnet_ids
+  security_group_id        = module.security.rds_sg_id
+  instance_class           = var.db_instance_class
+  allocated_storage        = var.db_allocated_storage
+  max_allocated_storage    = var.db_max_allocated_storage
+  multi_az                 = var.db_multi_az
+  backup_retention_days    = var.db_backup_retention_days
+  deletion_protection      = var.enable_deletion_protection
+  database_name            = var.db_name
+  master_username          = var.db_username
+  monitoring_interval      = var.db_monitoring_interval
+  performance_insights     = var.db_performance_insights
 }
 
 module "redis" {
@@ -106,6 +107,7 @@ module "ecs" {
   source = "./modules/ecs"
 
   name_prefix               = local.name_prefix
+  permissions_boundary_arn  = var.iam_permissions_boundary_arn
   aws_region                = var.aws_region
   private_subnet_ids        = module.network.private_subnet_ids
   api_security_group_id     = module.security.api_sg_id
@@ -182,11 +184,12 @@ module "observability" {
 module "github_oidc" {
   source = "./modules/github_oidc"
 
-  name_prefix         = local.name_prefix
-  github_owner        = var.github_owner
-  github_repo         = var.github_repo
-  ecr_repository_arns = values(module.ecr.repository_arns)
-  ecs_cluster_arn     = module.ecs.cluster_arn
-  ecs_service_arns    = module.ecs.service_arns_list
-  task_role_arns      = module.ecs.passable_role_arns
+  name_prefix              = local.name_prefix
+  permissions_boundary_arn = var.iam_permissions_boundary_arn
+  github_owner             = var.github_owner
+  github_repo              = var.github_repo
+  ecr_repository_arns      = values(module.ecr.repository_arns)
+  ecs_cluster_arn          = module.ecs.cluster_arn
+  ecs_service_arns         = module.ecs.service_arns_list
+  task_role_arns           = module.ecs.passable_role_arns
 }

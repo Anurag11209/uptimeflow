@@ -67,3 +67,8 @@ variable "performance_insights" {
   description = "Enable Performance Insights."
   type        = bool
 }
+
+variable "permissions_boundary_arn" {
+  description = "ARN of the IAM policy set as the permissions boundary on every role this module creates."
+  type        = string
+}

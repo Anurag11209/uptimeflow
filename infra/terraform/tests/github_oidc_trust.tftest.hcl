@@ -39,6 +39,8 @@ variables {
   ecs_cluster_arn     = "arn:aws:ecs:us-east-1:123456789012:cluster/uptimeflow-staging"
   ecs_service_arns    = ["arn:aws:ecs:us-east-1:123456789012:service/uptimeflow-staging/uptimeflow-staging-api"]
   task_role_arns      = ["arn:aws:iam::123456789012:role/uptimeflow-staging-api-task"]
+
+  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/uptimeflow-staging-workload-boundary"
 }
 
 run "trust_matches_only_a_push_to_main" {

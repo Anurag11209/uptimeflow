@@ -114,10 +114,44 @@ If a run is killed and leaves the lock behind, release it with
   before touching anything. Use a separate account per environment: the GitHub
   OIDC provider is account-wide and the SES identity is per account and region,
   so staging and production in one account would collide on both.
+- Every IAM role the stack creates carries a permissions boundary
+  (`iam_permissions_boundary_arn`, required). See "IAM permissions boundary"
+  below; the policy must exist before the first apply.
 - `terraform apply` generates the DB password and Redis auth token and stores the
   composed `DATABASE_URL` / `REDIS_URL` in Secrets Manager automatically — no
   manual URL assembly. (Generated values live in encrypted remote state; keep the
   state bucket locked down.)
+
+### IAM permissions boundary
+
+The six roles the stack creates (ECS execution, the api/web/worker task roles,
+RDS enhanced monitoring, and the GitHub Actions deploy role) all get the
+permissions boundary named by `iam_permissions_boundary_arn`. A role's
+effective permissions are its own policies intersected with the boundary, so
+the boundary caps what any inline policy on those roles can grant. The apply
+role is only allowed to create or change these roles when they carry this
+boundary, which stops it from granting itself more through a role it creates.
+
+`bootstrap/workload-permissions-boundary.json` allows exactly what the roles'
+own policies and their two AWS-managed policies
+(`AmazonECSTaskExecutionRolePolicy`, `AmazonRDSEnhancedMonitoringRole`) need,
+scoped to this stack's names. If you widen a role's policy, widen the boundary
+too, or the new permission has no effect.
+
+Create it once per account, before the first apply, with an identity that can
+manage IAM policies (not the Terraform apply role):
+
+```bash
+ACCOUNT_ID=357768534604 REGION=us-east-1 NAME_PREFIX=uptimeflow-staging
+sed -e "s/__ACCOUNT_ID__/$ACCOUNT_ID/g" -e "s/__REGION__/$REGION/g" \
+    -e "s/__NAME_PREFIX__/$NAME_PREFIX/g" \
+    bootstrap/workload-permissions-boundary.json > /tmp/boundary.json
+aws iam create-policy --policy-name "$NAME_PREFIX-workload-boundary" \
+    --policy-document file:///tmp/boundary.json
+```
+
+Then set `iam_permissions_boundary_arn` to the returned ARN in the
+environment's tfvars.
 
 ### Post-apply: populate external secrets
 
