@@ -31,7 +31,10 @@ docker compose up --build
 > **Now codified as Terraform** in [`infra/terraform`](../infra/terraform/README.md).
 > The diagram below is implemented by those modules (VPC, ALB, ECS Fargate, RDS,
 > ElastiCache, S3, SES, Secrets Manager, CloudWatch, ECR, GitHub OIDC). Deploy
-> with `terraform apply -var-file=environments/<env>.tfvars`. Backup/restore is in
+> with Terraform **≥ 1.11** (the S3 backend uses native `use_lockfile` locking;
+> CI pins 1.15.7): `terraform init` with the environment's state key, then
+> `terraform plan`/`apply -var-file=environments/<env>.tfvars` — full steps in the
+> [Terraform README](../infra/terraform/README.md#deploy). Backup/restore is in
 > [`docs/disaster-recovery.md`](./disaster-recovery.md).
 
 ```

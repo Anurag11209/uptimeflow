@@ -8,11 +8,11 @@ RUN corepack enable
 
 FROM base AS builder
 WORKDIR /repo
-COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* .npmrc ./
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml .npmrc ./
 COPY turbo.json ./
 COPY packages ./packages
 COPY apps/worker ./apps/worker
-RUN pnpm install --no-frozen-lockfile
+RUN pnpm install --frozen-lockfile
 RUN pnpm exec turbo run build --filter=@backend-uptime/worker...
 
 FROM base AS runner

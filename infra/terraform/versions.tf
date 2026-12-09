@@ -1,5 +1,8 @@
 terraform {
-  required_version = ">= 1.6.0"
+  # backend.tf uses S3-native state locking (use_lockfile), which is generally
+  # available from Terraform 1.11 (experimental in 1.10). Older versions would
+  # reject the argument or run without a state lock.
+  required_version = ">= 1.11.0"
 
   required_providers {
     aws = {

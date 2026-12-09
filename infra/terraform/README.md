@@ -46,6 +46,20 @@ and `production` via `environments/*.tfvars`.
 | `observability` | SNS alarm topic, CloudWatch alarms (ALB/ECS/RDS/Redis), dashboard |
 | `github_oidc` | GitHub Actions OIDC provider + least-privilege deploy role |
 
+## Tests
+
+`tests/*.tftest.hcl` run offline against a mocked AWS provider (no
+credentials, no backend), in CI and locally:
+
+```bash
+cd infra/terraform
+terraform init -backend=false
+terraform test
+```
+
+They cover rules `terraform validate` cannot reach, such as the alb module
+rejecting a missing or non-ACM `acm_certificate_arn` at plan time.
+
 ## Prerequisites (once per AWS account)
 
 1. **State bucket** — create the S3 backend bucket (private, versioned, encrypted).
@@ -53,23 +67,42 @@ and `production` via `environments/*.tfvars`.
 2. **ACM certificate** — request/import a cert in `aws_region` covering
    `web_domain` + `api_domain` (e.g. `app.uptimeflow.in`, `api.uptimeflow.in`).
    Put its ARN in `acm_certificate_arn`.
-3. **Terraform ≥ 1.6** and AWS credentials with admin (for the first apply).
+3. **Terraform ≥ 1.11** (CI pins 1.15.7) and AWS credentials with admin (for
+   the first apply). The S3 backend uses native state locking
+   (`use_lockfile = true`), which is GA from 1.11; older versions cannot lock
+   the state. No DynamoDB lock table is needed.
 
 ## Deploy
 
 ```bash
 cd infra/terraform
 
+terraform version   # must be >= 1.11 for the S3 lockfile
+
 # Initialize against the remote state (distinct key per environment).
+# Staging first:
 terraform init \
+  -backend-config="bucket=uptimeflow-tfstate" \
+  -backend-config="key=staging/terraform.tfstate" \
+  -backend-config="region=us-east-1"
+
+# Review, then apply the reviewed plan.
+terraform plan  -var-file=environments/staging.tfvars -out=staging.tfplan
+terraform apply staging.tfplan
+
+# Production uses the same bucket with its own key. Re-run init with
+# -reconfigure when switching environments in one working copy.
+terraform init -reconfigure \
   -backend-config="bucket=uptimeflow-tfstate" \
   -backend-config="key=production/terraform.tfstate" \
   -backend-config="region=us-east-1"
-
-# Review and apply.
-terraform plan  -var-file=environments/production.tfvars
-terraform apply -var-file=environments/production.tfvars
+terraform plan  -var-file=environments/production.tfvars -out=production.tfplan
+terraform apply production.tfplan
 ```
+
+While a plan or apply runs, Terraform holds `<key>.tflock` in the state bucket.
+If a run is killed and leaves the lock behind, release it with
+`terraform force-unlock <LOCK_ID>` only after confirming no other run is active.
 
 ### First-apply notes (bootstrapping)
 
