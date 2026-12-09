@@ -25,6 +25,21 @@ variable "allowed_account_ids" {
   }
 }
 
+variable "iam_permissions_boundary_arn" {
+  description = "ARN of the customer-managed IAM policy attached as the permissions boundary of every IAM role this stack creates. Required, no default: the policy must already exist in the target account, and the apply role is only allowed to create and change roles that carry it."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:policy/.+$", var.iam_permissions_boundary_arn))
+    error_message = "iam_permissions_boundary_arn must be a customer-managed IAM policy ARN, e.g. arn:aws:iam::123456789012:policy/uptimeflow-staging-workload-boundary."
+  }
+
+  validation {
+    condition     = contains(var.allowed_account_ids, try(split(":", var.iam_permissions_boundary_arn)[4], ""))
+    error_message = "iam_permissions_boundary_arn must be a policy in one of allowed_account_ids."
+  }
+}
+
 variable "aws_region" {
   description = "AWS region for all resources (SES domain is verified here too)."
   type        = string

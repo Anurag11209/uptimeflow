@@ -1,0 +1,102 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "EcrPullAndAuth",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:GetAuthorizationToken",
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:GetDownloadUrlForLayer",
+        "ecr:BatchGetImage"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "EcrPushStackRepos",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:PutImage",
+        "ecr:InitiateLayerUpload",
+        "ecr:UploadLayerPart",
+        "ecr:CompleteLayerUpload",
+        "ecr:DescribeImages",
+        "ecr:DescribeRepositories"
+      ],
+      "Resource": "arn:aws:ecr:__REGION__:__ACCOUNT_ID__:repository/__NAME_PREFIX__-*"
+    },
+    {
+      "Sid": "ContainerLogs",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": "arn:aws:logs:__REGION__:__ACCOUNT_ID__:log-group:/ecs/__NAME_PREFIX__/*"
+    },
+    {
+      "Sid": "RdsEnhancedMonitoringLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:PutRetentionPolicy",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents",
+        "logs:DescribeLogStreams",
+        "logs:GetLogEvents"
+      ],
+      "Resource": [
+        "arn:aws:logs:__REGION__:__ACCOUNT_ID__:log-group:RDS*",
+        "arn:aws:logs:__REGION__:__ACCOUNT_ID__:log-group:RDS*:log-stream:*"
+      ]
+    },
+    {
+      "Sid": "ReadStackSecrets",
+      "Effect": "Allow",
+      "Action": "secretsmanager:GetSecretValue",
+      "Resource": "arn:aws:secretsmanager:__REGION__:__ACCOUNT_ID__:secret:__NAME_PREFIX__/*"
+    },
+    {
+      "Sid": "SendEmail",
+      "Effect": "Allow",
+      "Action": ["ses:GetAccount", "ses:SendEmail", "ses:SendRawEmail"],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:RequestedRegion": "__REGION__"}}
+    },
+    {
+      "Sid": "ArchiveAuditLogs",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::__NAME_PREFIX__-audit-logs/*"
+    },
+    {
+      "Sid": "DeployStackServices",
+      "Effect": "Allow",
+      "Action": ["ecs:DescribeServices", "ecs:UpdateService"],
+      "Resource": "arn:aws:ecs:__REGION__:__ACCOUNT_ID__:service/__NAME_PREFIX__/*"
+    },
+    {
+      "Sid": "TaskDefinitions",
+      "Effect": "Allow",
+      "Action": ["ecs:DescribeTaskDefinition", "ecs:RegisterTaskDefinition"],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:RequestedRegion": "__REGION__"}}
+    },
+    {
+      "Sid": "RunTasksInStackCluster",
+      "Effect": "Allow",
+      "Action": ["ecs:RunTask", "ecs:DescribeTasks", "ecs:ListTasks"],
+      "Resource": "*",
+      "Condition": {"ArnEquals": {"ecs:cluster": "arn:aws:ecs:__REGION__:__ACCOUNT_ID__:cluster/__NAME_PREFIX__"}}
+    },
+    {
+      "Sid": "PassStackTaskRolesToEcs",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": [
+        "arn:aws:iam::__ACCOUNT_ID__:role/__NAME_PREFIX__-ecs-execution",
+        "arn:aws:iam::__ACCOUNT_ID__:role/__NAME_PREFIX__-api-task",
+        "arn:aws:iam::__ACCOUNT_ID__:role/__NAME_PREFIX__-web-task",
+        "arn:aws:iam::__ACCOUNT_ID__:role/__NAME_PREFIX__-worker-task"
+      ],
+      "Condition": {"StringEquals": {"iam:PassedToService": "ecs-tasks.amazonaws.com"}}
+    }
+  ]
+}

@@ -6,6 +6,10 @@ aws_region  = "us-east-1"
 # The only account staging may be applied to (provider allowed_account_ids).
 allowed_account_ids = ["357768534604"]
 
+# Permissions boundary on every IAM role the stack creates. The policy is
+# created outside Terraform before the first apply (infra/terraform/README.md).
+iam_permissions_boundary_arn = "arn:aws:iam::357768534604:policy/uptimeflow-staging-workload-boundary"
+
 az_count           = 2
 single_nat_gateway = true
 

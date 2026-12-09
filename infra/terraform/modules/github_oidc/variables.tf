@@ -13,6 +13,11 @@ variable "github_repo" {
   type        = string
 }
 
+variable "permissions_boundary_arn" {
+  description = "ARN of the IAM policy set as the permissions boundary on every role this module creates."
+  type        = string
+}
+
 variable "deploy_branch" {
   description = "Branch whose push-triggered workflow runs may assume the deploy role (matched exactly against the OIDC sub claim)."
   type        = string

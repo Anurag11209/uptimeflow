@@ -9,6 +9,10 @@ aws_region  = "us-east-1"
 # refuses to plan or apply with credentials for any other account.
 allowed_account_ids = [] # e.g. ["123456789012"]
 
+# REQUIRED: permissions boundary for every IAM role the stack creates. Create
+# the policy in that account first (see README "IAM permissions boundary").
+iam_permissions_boundary_arn = "" # e.g. "arn:aws:iam::123456789012:policy/uptimeflow-staging-workload-boundary"
+
 domain_name = "uptimeflow.in"
 web_domain  = "app.uptimeflow.in"
 api_domain  = "api.uptimeflow.in"
