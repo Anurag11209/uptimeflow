@@ -125,7 +125,10 @@ resource "aws_db_instance" "this" {
   password = random_password.master.result
   port     = 5432
 
-  manage_master_user_password = false
+  # Do not also set manage_master_user_password, not even to false: the AWS
+  # provider treats any configured value as conflicting with password, and the
+  # check only fires once the random password is known, i.e. during apply.
+  # See tests/rds_master_password.tftest.hcl.
 
   db_subnet_group_name   = aws_db_subnet_group.this.name
   vpc_security_group_ids = [var.security_group_id]
