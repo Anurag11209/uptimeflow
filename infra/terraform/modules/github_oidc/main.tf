@@ -22,7 +22,15 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 ###############################################################################
-# Trust policy: only this repo's workflows may assume the deploy role.
+# Trust policy: only workflow runs triggered by a push to the release branch of
+# this repo may assume the deploy role.
+#
+# With GitHub's default subject template (no job `environment:`), a push to
+# main is "repo:<owner>/<repo>:ref:refs/heads/main". Other branches, tags
+# ("…:ref:refs/tags/<tag>") and pull requests ("…:pull_request") get different
+# subjects, so an exact StringEquals rejects them. Adding `environment:` to the
+# deploy jobs, or customizing the repo's OIDC subject template, changes the
+# subject and must be matched here.
 ###############################################################################
 
 data "aws_iam_policy_document" "assume_role" {
@@ -43,9 +51,9 @@ data "aws_iam_policy_document" "assume_role" {
     }
 
     condition {
-      test     = "StringLike"
+      test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_owner}/${var.github_repo}:*"]
+      values   = ["repo:${var.github_owner}/${var.github_repo}:ref:refs/heads/${var.deploy_branch}"]
     }
   }
 }
