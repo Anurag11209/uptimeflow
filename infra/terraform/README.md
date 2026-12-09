@@ -109,6 +109,11 @@ If a run is killed and leaves the lock behind, release it with
 - ECR repos are created empty. Until the first images are pushed, the ECS
   services will not reach a steady state — that's expected. Push images via CI
   (set `DEPLOY_ENABLED=true`) or manually, then the services stabilize.
+- Each environment names the AWS account it may run in (`allowed_account_ids`
+  in its tfvars; required). A plan with credentials for any other account stops
+  before touching anything. Use a separate account per environment: the GitHub
+  OIDC provider is account-wide and the SES identity is per account and region,
+  so staging and production in one account would collide on both.
 - `terraform apply` generates the DB password and Redis auth token and stores the
   composed `DATABASE_URL` / `REDIS_URL` in Secrets Manager automatically — no
   manual URL assembly. (Generated values live in encrypted remote state; keep the

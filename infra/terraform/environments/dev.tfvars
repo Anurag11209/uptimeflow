@@ -2,6 +2,10 @@
 environment = "dev"
 aws_region  = "us-east-1"
 
+# REQUIRED before the first plan: the AWS account dev may be applied to.
+# Plans refuse to run until this is set.
+# allowed_account_ids = ["<dev account id>"]
+
 # Networking — one NAT to save ~$32/mo per extra AZ gateway.
 az_count           = 2
 single_nat_gateway = true
