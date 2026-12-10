@@ -36,6 +36,19 @@ resource "aws_sesv2_configuration_set" "this" {
   sending_options {
     sending_enabled = true
   }
+
+  # Delivery options (TLS policy, dedicated sending pool, max delivery time)
+  # are intentionally left at the SES defaults in every environment. SES still
+  # returns an empty DeliveryOptions object, which the AWS provider records as
+  # one delivery_options block with tls_policy = "", sending_pool_name = "" and
+  # max_delivery_seconds = 0. Because no such block is configured here, every
+  # plan would otherwise show an in-place update that calls
+  # ses:PutConfigurationSetDeliveryOptions to remove it, which changes nothing.
+  # If delivery options ever need managing, add the block here and remove this
+  # ignore_changes entry.
+  lifecycle {
+    ignore_changes = [delivery_options]
+  }
 }
 
 resource "aws_sesv2_configuration_set_event_destination" "cloudwatch" {
