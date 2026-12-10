@@ -125,6 +125,11 @@ resource "aws_lb_listener_rule" "api_host" {
 }
 
 # API by path (single-host deployments where web + api share a domain).
+#
+# An ALB rule allows at most 5 condition values in total, and AWS only
+# enforces that when the rule is created, so plan can't catch it. The API
+# paths are therefore split across two rules. Keep each rule at 5 values or
+# fewer; tests/alb_listener_rules.tftest.hcl checks this.
 resource "aws_lb_listener_rule" "api_path" {
   listener_arn = aws_lb_listener.https.arn
   priority     = 20
@@ -136,7 +141,24 @@ resource "aws_lb_listener_rule" "api_path" {
 
   condition {
     path_pattern {
-      values = ["/api/*", "/v1/*", "/internal/*", "/healthz", "/readyz", "/metrics"]
+      values = ["/api/*", "/v1/*", "/internal/*"]
+    }
+  }
+}
+
+# API health and metrics endpoints on the shared domain.
+resource "aws_lb_listener_rule" "api_probe_paths" {
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 21
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.api.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/healthz", "/readyz", "/metrics"]
     }
   }
 }
