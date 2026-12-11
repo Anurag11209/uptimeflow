@@ -8,6 +8,11 @@ WORKDIR /repo
 # NEXT_PUBLIC_* must be present at build time — they are inlined into the bundle.
 ARG NEXT_PUBLIC_API_URL=http://localhost:4000
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+# Comma-separated hostnames the app itself serves (e.g. app.staging.uptimeflow.in).
+# Any other hostname is treated as a customer's custom status-page domain by
+# middleware.ts, so an empty value makes the app's own host return 404.
+ARG NEXT_PUBLIC_APP_HOSTNAMES=
+ENV NEXT_PUBLIC_APP_HOSTNAMES=${NEXT_PUBLIC_APP_HOSTNAMES}
 ENV NEXT_TELEMETRY_DISABLED=1
 
 # Copy manifests first for cache-friendly installs.
