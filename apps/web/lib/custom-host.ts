@@ -26,12 +26,25 @@ export function isAppHost(host: string, appHosts: string[]): boolean {
 }
 
 /**
+ * True when the Host header is an IP literal (IPv4, or bracketed IPv6), with or
+ * without a port. Load-balancer health checks send the target's IP as the Host
+ * (e.g. "10.0.2.139:3000"), and a customer's custom domain is never a bare IP,
+ * so these must not be treated as custom-domain lookups.
+ */
+export function isIpLiteralHost(host: string): boolean {
+  const h = host.trim().toLowerCase();
+  if (h.startsWith("[")) return /^\[[0-9a-f:.]+\](:\d{1,5})?$/.test(h);
+  return /^(\d{1,3}\.){3}\d{1,3}(:\d{1,5})?$/.test(h);
+}
+
+/**
  * True when this request should be served as a custom-domain status page:
  * a non-app host, on a path that isn't already a status page, an asset, or the
  * API. The middleware then resolves host→slug and rewrites to /status/<slug>.
  */
 export function isCustomHostCandidate(host: string, pathname: string, appHosts: string[]): boolean {
   if (!host || isAppHost(host, appHosts)) return false;
+  if (isIpLiteralHost(host)) return false; // health checks / direct IP access, never a custom domain
   if (pathname.startsWith("/status")) return false; // already a status page
   if (pathname.startsWith("/_next") || pathname.startsWith("/api")) return false;
   if (pathname.includes(".")) return false; // static asset (favicon, etc.)

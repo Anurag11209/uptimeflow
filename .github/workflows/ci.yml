@@ -24,6 +24,8 @@ env:
 #   ECS_SUBNETS          = subnet-aaa subnet-bbb            (private subnets, space-separated)
 #   ECS_SECURITY_GROUP   = sg-xxxx                          (worker SG; reaches RDS for migrate)
 #   NEXT_PUBLIC_API_URL  = https://api.uptimeflow.in        (baked into the web image)
+#   NEXT_PUBLIC_APP_HOSTNAMES = app.uptimeflow.in           (baked into the web image; comma-separated.
+#                                                            Any other host is served as a custom status-page domain)
 # ECR repos and service/task families follow "${ECS_CLUSTER}-<app>".
 
 jobs:
@@ -236,6 +238,7 @@ jobs:
           cache-to: type=gha,mode=max
           build-args: |
             NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
+            NEXT_PUBLIC_APP_HOSTNAMES=${{ vars.NEXT_PUBLIC_APP_HOSTNAMES }}
 
   deploy:
     name: Migrate & deploy to ECS
