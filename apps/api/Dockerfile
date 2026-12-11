@@ -23,6 +23,18 @@ ENV NODE_ENV=production
 WORKDIR /repo
 RUN addgroup -S app && adduser -S app -G app
 
+# Trust the Amazon RDS certificate authorities. The runtime connects through
+# @prisma/adapter-pg (node-postgres), which treats sslmode=require in
+# DATABASE_URL as verify-full: it checks the server certificate against Node's
+# CA store, and Node doesn't ship the RDS CAs. NODE_EXTRA_CA_CERTS adds them
+# without turning verification off. The checksum pins the bundle, so the build
+# fails if AWS changes it (update it from
+# https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem).
+ADD --checksum=sha256:90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b \
+  --chmod=0444 \
+  https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
+ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/rds-global-bundle.pem
+
 # pnpm uses symlinked node_modules; copying the whole workspace at the same
 # path preserves the link graph. (Image-size optimization via `pnpm deploy`
 # is tracked in docs/deployment.md.)
