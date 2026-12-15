@@ -1,4 +1,4 @@
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { createSecureLookup, validateUrl, SsrfError, type SsrfOptions } from "../security/ssrf.js";
 
@@ -44,6 +44,15 @@ export interface PostJsonOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+
+/** How much of an error response is kept for the delivery record. */
+const ERROR_TEXT_CHARS = 500;
+
+/**
+ * How much of a non-2xx response body is read. 500 characters are at most
+ * 1500 bytes of UTF-8; anything past this limit is discarded unread.
+ */
+const MAX_ERROR_BODY_BYTES = 4 * 1024;
 
 /** Receivers hand back their own id here; both transports surface it. */
 const MESSAGE_ID_HEADER = "x-message-id";
@@ -92,6 +101,15 @@ export function postJson(
  *    connects to exactly the address that was validated.
  *    Redirects are never followed (Node's http/https does not auto-redirect),
  *    which also closes the redirect-as-SSRF-pivot attack.
+ *
+ * The destination is chosen by a tenant, so its response is bounded too:
+ *
+ *  - Time: one deadline covers the whole exchange. Node's `timeout` option only
+ *    fires when the socket goes quiet, so a receiver that keeps sending —
+ *    slowly, or without end — would otherwise hold a delivery slot forever.
+ *  - Size: a 2xx is accepted on its status line and its body is not read; of
+ *    any other response only the first few kilobytes are read, for the error
+ *    text. The connection is dropped as soon as the outcome is known.
  */
 export async function postRaw(
   url: string,
@@ -150,37 +168,68 @@ export async function postRaw(
   };
 
   return new Promise((resolve) => {
-    const req = requestFn(
-      url,
-      {
-        method: "POST",
-        headers: outHeaders,
-        lookup: secureLookup,
-        timeout: timeoutMs,
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8");
-          const status = res.statusCode ?? 0;
-          const ok = status >= 200 && status < 300;
-          if (ok) {
-            resolve({ ok: true, status, messageId: messageIdFromNode(res.headers) });
-          } else {
-            resolve({ ok: false, status, error: text.slice(0, 500) || `HTTP ${status}` });
-          }
-        });
-      },
-    );
+    let req: ClientRequest | undefined;
+    let settled = false;
+    const finish = (result: DeliveryResult): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      resolve(result);
+      // The outcome is known; whatever is still in flight is not read.
+      req?.destroy();
+    };
+    const timedOut = (): void => finish({ ok: false, status: 0, error: "Request timed out" });
 
-    req.on("timeout", () => {
-      // destroy() triggers the "error" handler below with the given error.
-      req.destroy(new Error("Request timed out"));
-    });
+    // What to report if the deadline passes. Before a response arrives that is
+    // a timeout; once a non-2xx status is in hand it is that status, with
+    // whatever error text has arrived.
+    let onDeadline = timedOut;
+    const deadline = setTimeout(() => onDeadline(), timeoutMs);
+
+    const onResponse = (res: IncomingMessage): void => {
+      const status = res.statusCode ?? 0;
+      if (status >= 200 && status < 300) {
+        // Accepted. Nothing in the body is used, so none of it is read.
+        finish({ ok: true, status, messageId: messageIdFromNode(res.headers) });
+        return;
+      }
+
+      const chunks: Buffer[] = [];
+      let received = 0;
+      const fail = (): void => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        finish({ ok: false, status, error: text.slice(0, ERROR_TEXT_CHARS) || `HTTP ${status}` });
+      };
+      onDeadline = fail;
+      res.on("data", (chunk: Buffer) => {
+        const room = MAX_ERROR_BODY_BYTES - received;
+        if (room > 0) chunks.push(chunk.length > room ? chunk.subarray(0, room) : chunk);
+        received += chunk.length;
+        if (received >= MAX_ERROR_BODY_BYTES) fail();
+      });
+      res.on("end", fail);
+      // The receiver dropped the connection mid-body: the status still stands.
+      res.on("error", fail);
+    };
+
+    try {
+      req = requestFn(
+        url,
+        { method: "POST", headers: outHeaders, lookup: secureLookup, timeout: timeoutMs },
+        onResponse,
+      );
+    } catch (err) {
+      // http.request throws synchronously on input it will not send, such as a
+      // header value with a line break. That is a failed delivery like any
+      // other, not an exception for the caller.
+      finish({ ok: false, status: 0, error: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+
+    req.on("timeout", timedOut);
 
     req.on("error", (err) => {
-      resolve({ ok: false, status: 0, error: err.message });
+      finish({ ok: false, status: 0, error: err.message });
     });
 
     req.write(body);
