@@ -1,3 +1,4 @@
+import { createContext, Script } from "node:vm";
 import type { AssertionComparator } from "@backend-uptime/db";
 import type { AssertionDef, MonitorSnapshot, ProbeSignal, ValidationResult } from "./types.js";
 
@@ -6,6 +7,77 @@ export const DEFAULT_SSL_WARN_DAYS = 14;
 
 /** Default registration-expiry warning window when no explicit assertion is set. */
 export const DEFAULT_DOMAIN_WARN_DAYS = 30;
+
+/**
+ * Longest one regular-expression assertion may run. Generous on purpose: an
+ * ordinary pattern over a 1 MB body takes a few milliseconds, and the limit
+ * has to stay clear of scheduling pauses on a CPU-throttled container, or a
+ * healthy monitor would be reported down.
+ */
+export const REGEX_TIMEOUT_MS = 250;
+
+/** Longest all the regular-expression assertions of one check may run in total. */
+export const REGEX_BUDGET_MS = 500;
+
+/** Longest `actual` value quoted in a failure message. */
+const ACTUAL_PREVIEW_CHARS = 200;
+
+export type RegexOutcome = "match" | "no_match" | "invalid" | "timeout";
+
+// One context and one compiled script, reused for every evaluation. Nothing a
+// tenant supplies is ever run as code: the script is the constant below, and
+// the pattern only ever becomes a RegExp.
+const regexSandbox = createContext(Object.create(null)) as { re?: RegExp; input?: string };
+const regexScript = new Script("re.test(input)");
+
+/**
+ * Tests a tenant-supplied pattern against a tenant-influenced string, with a
+ * deadline.
+ *
+ * JavaScript regular expressions backtrack, and a pattern such as `(a+)+$`
+ * takes time exponential in the input. Patterns and the response bodies they
+ * run against both come from the monitor's owner, and evaluation happens on
+ * the worker's only thread — the one that also runs every other tenant's
+ * checks and delivers their alerts. Without a deadline a single assertion
+ * stops all of it, for as long as the match takes.
+ *
+ * `vm`'s timeout is what makes the deadline real: it interrupts the regular
+ * expression engine itself, which a timer on the same thread cannot do.
+ */
+export function testRegexBounded(
+  pattern: string,
+  input: string,
+  timeoutMs: number = REGEX_TIMEOUT_MS,
+): RegexOutcome {
+  let re: RegExp;
+  try {
+    re = new RegExp(pattern);
+  } catch {
+    return "invalid";
+  }
+  if (timeoutMs < 1) return "timeout";
+
+  regexSandbox.re = re;
+  regexSandbox.input = input;
+  try {
+    return regexScript.runInContext(regexSandbox, { timeout: Math.floor(timeoutMs) }) ? "match" : "no_match";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ERR_SCRIPT_EXECUTION_TIMEOUT") return "timeout";
+    // The engine gave up for another reason (e.g. it ran out of stack on a
+    // deeply nested pattern). Either way the pattern did not match.
+    return "no_match";
+  } finally {
+    regexSandbox.re = undefined;
+    regexSandbox.input = undefined;
+  }
+}
+
+/** Shortens a value for a failure message; a response body can be a megabyte. */
+function preview(actual: string | number | undefined | null): string {
+  if (actual === undefined || actual === null) return "n/a";
+  const text = String(actual);
+  return text.length > ACTUAL_PREVIEW_CHARS ? `${text.slice(0, ACTUAL_PREVIEW_CHARS)}…` : text;
+}
 
 /**
  * Apply one comparator. Returns whether the assertion HOLDS (true = passing).
@@ -34,11 +106,9 @@ export function applyComparator(
     case "LESS_THAN":
       return exists && Number(actual) < Number(expected);
     case "MATCHES_REGEX":
-      try {
-        return exists && new RegExp(expected).test(String(actual));
-      } catch {
-        return false;
-      }
+      // Bounded: an invalid pattern, or one that runs past the deadline, does
+      // not hold.
+      return exists && testRegexBounded(expected, String(actual)) === "match";
     default:
       return false;
   }
@@ -173,16 +243,38 @@ export function evaluateValidations(monitor: MonitorSnapshot, signal: ProbeSigna
   // 5. Custom assertions. A failed assertion is an error unless it only warns
   //    on a soft signal (response time / ssl or domain expiry), which
   //    degrades instead.
+  //
+  //    Regular-expression assertions share one time budget per check, so a
+  //    monitor cannot multiply the per-pattern deadline by its assertion count.
+  let regexBudgetMs = REGEX_BUDGET_MS;
   for (const def of monitor.assertions) {
     const actual = resolveActual(def, signal);
-    if (applyComparator(actual, def.comparator, def.expected)) continue;
     const soft =
       def.source === "RESPONSE_TIME" || def.source === "SSL_EXPIRY_DAYS" || def.source === "DOMAIN_EXPIRY_DAYS";
+
+    if (def.comparator === "MATCHES_REGEX" && actual !== undefined && actual !== null && actual !== "") {
+      const started = performance.now();
+      const outcome = testRegexBounded(def.expected, String(actual), Math.min(REGEX_TIMEOUT_MS, regexBudgetMs));
+      regexBudgetMs -= performance.now() - started;
+      if (outcome === "match") continue;
+      if (outcome === "timeout") {
+        violations.push({
+          ok: false,
+          severity: soft ? "warn" : "error",
+          code: `assert_${def.source.toLowerCase()}`,
+          message: `Assertion could not be evaluated: the regular expression for ${def.source} took too long to run. Simplify the pattern (avoid nested repetition such as "(a+)+").`,
+        });
+        continue;
+      }
+    } else if (applyComparator(actual, def.comparator, def.expected)) {
+      continue;
+    }
+
     violations.push({
       ok: false,
       severity: soft ? "warn" : "error",
       code: `assert_${def.source.toLowerCase()}`,
-      message: `Assertion failed: ${def.source} ${def.comparator} ${def.expected} (actual: ${actual ?? "n/a"}).`,
+      message: `Assertion failed: ${def.source} ${def.comparator} ${def.expected} (actual: ${preview(actual)}).`,
     });
   }
 
