@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { permissionStatements } from "@backend-uptime/shared";
+import { permissionStatements, roleCanGrantScope } from "@backend-uptime/shared";
 import { api } from "@/lib/api";
 import type { Tone } from "@/lib/monitors";
 
@@ -87,6 +87,25 @@ export const SCOPE_GROUPS: ScopeGroup[] = Object.entries(permissionStatements).m
 );
 
 export const ALL_SCOPE_STRINGS: string[] = SCOPE_GROUPS.flatMap((g) => g.scopes);
+
+/**
+ * The scope groups a member with `role` may grant to a new key. A key can never
+ * carry authority its creator lacks; the API enforces that, and filtering here
+ * keeps the form from offering a scope the server will refuse. Groups with
+ * nothing grantable are dropped.
+ */
+export function grantableScopeGroups(role: string | undefined): ScopeGroup[] {
+  if (!role) return [];
+  return SCOPE_GROUPS.map((group) => ({
+    resource: group.resource,
+    scopes: group.scopes.filter((scope) => roleCanGrantScope(role, scope)),
+  })).filter((group) => group.scopes.length > 0);
+}
+
+/** Whether `role` may mint a full-access (`*`) key — only a role holding every permission. */
+export function canGrantFullAccess(role: string | undefined): boolean {
+  return role ? roleCanGrantScope(role, "*") : false;
+}
 
 // ── Pure status helpers (unit-tested) ────────────────────────────────────────
 
