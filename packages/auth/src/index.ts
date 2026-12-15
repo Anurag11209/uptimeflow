@@ -3,7 +3,7 @@ import { prismaAdapter } from "better-auth/adapters/prisma";
 import { openAPI, organization, twoFactor } from "better-auth/plugins";
 import type { PrismaClient } from "@backend-uptime/db";
 import { enqueueEmail, type EmailQueue } from "@backend-uptime/notifications";
-import type { AuditEvent } from "@backend-uptime/shared";
+import { CLIENT_IP_HEADER, type AuditEvent } from "@backend-uptime/shared";
 import type { Redis } from "ioredis";
 import { ac, orgAccessRoles } from "./permissions.js";
 import { createSeatEnforcementHooks, type SeatLimitGate } from "./seat-limits.js";
@@ -155,8 +155,11 @@ export function createAuth(options: CreateAuthOptions) {
         secure: options.isProduction,
       },
       ipAddress: {
-        // Cloudflare sits in front in production.
-        ipAddressHeaders: ["cf-connecting-ip", "x-forwarded-for"],
+        // Only the address the API derived from its trusted proxy hops. Never
+        // X-Forwarded-For or CF-Connecting-IP directly: Better Auth reads the
+        // first value, which is the one the client supplies, and both the
+        // rate limiter and the session record are keyed on it.
+        ipAddressHeaders: [CLIENT_IP_HEADER],
       },
     },
 

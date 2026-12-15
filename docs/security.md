@@ -42,6 +42,16 @@ passwords, mandatory email verification before first sign-in, optional TOTP
 2FA with single-use backup codes, and Redis-backed rate limiting on auth
 endpoints (100 requests / 60 s) blunt credential stuffing.
 
+Those limits are counted per client address, so the address must not be
+something the client can choose. The API reads it from `X-Forwarded-For`
+exactly `TRUSTED_PROXY_HOPS` entries from the right — the part the load
+balancer writes — and passes that one address to the auth layer; the left-hand
+entries, `CF-Connecting-IP` and every other client-supplied header are ignored.
+`TRUSTED_PROXY_HOPS` must equal the number of proxies actually in front of the
+API (1 for the load balancer alone, 0 when clients connect directly): set it
+too high and a caller picks its own address, too low and all callers share the
+proxy's.
+
 **A08 Software & Data Integrity Failures.** Container images build from pinned
 base images in multi-stage Dockerfiles and run as non-root. CI uses OIDC
 federation into AWS rather than long-lived keys.
