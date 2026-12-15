@@ -1,5 +1,6 @@
+import { isIP } from "node:net";
 import { connect as tlsConnect } from "node:tls";
-import { createSecureLookup } from "@backend-uptime/notifications";
+import { createSecureLookup, SsrfError, validateHost } from "@backend-uptime/notifications";
 import type { CertInfo, Probe, ProbeSignal } from "../types.js";
 import { certName } from "./http.js";
 
@@ -12,10 +13,22 @@ const DEFAULT_TLS_PORT = 443;
  * turns `cert.daysUntilExpiry` into DOWN (expired) or DEGRADED (near expiry).
  */
 export const sslProbe: Probe = async (monitor, ctx) => {
-  const host = monitor.host ?? (monitor.url ? new URL(monitor.url).hostname : null);
-  if (!host) {
+  const rawHost = monitor.host ?? (monitor.url ? new URL(monitor.url).hostname : null);
+  if (!rawHost) {
     return { reachable: false, responseMs: 0, errorType: "config", errorMessage: "Monitor needs a host or url." };
   }
+
+  // SSRF guard, part 1: classify the host before any socket exists. Node never
+  // calls `lookup` for an IP literal, so without this a host (or URL host) of
+  // 127.0.0.1 or 169.254.169.254 would connect unchecked.
+  let host: string;
+  try {
+    host = validateHost(rawHost);
+  } catch (err) {
+    if (!(err instanceof SsrfError)) throw err;
+    return { reachable: false, responseMs: 0, errorType: "blocked", errorMessage: err.message };
+  }
+
   const port = monitor.port ?? (monitor.url ? Number(new URL(monitor.url).port) || DEFAULT_TLS_PORT : DEFAULT_TLS_PORT);
   const started = performance.now();
 
@@ -24,12 +37,13 @@ export const sslProbe: Probe = async (monitor, ctx) => {
     const socket = tlsConnect({
       host,
       port,
-      servername: host,
+      // SNI carries a host name, never an IP address (RFC 6066).
+      servername: isIP(host) ? undefined : host,
       // Always complete the handshake so we can read the cert; verification is
       // reported separately rather than hard-failing the connection.
       rejectUnauthorized: false,
       timeout: monitor.timeoutSeconds * 1000,
-      // SSRF guard: validate + pin the resolved IP at connect time.
+      // SSRF guard, part 2: for names, validate + pin the resolved IP at connect time.
       lookup: createSecureLookup(),
     });
 

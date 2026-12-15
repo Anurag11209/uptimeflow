@@ -51,10 +51,24 @@ security-relevant events (sign-up, sign-in, password reset, invitations, org
 creation) are written to an immutable audit log. The audit sink is wrapped so
 a logging failure never blocks the auth path.
 
-**A10 SSRF.** Phase 1 makes no user-controlled outbound requests. This becomes
-material in Phase 2 (monitors fetch user-supplied URLs) — the probe layer will
-need egress allowlists, IP-range blocking for link-local/metadata endpoints,
-and redirect limits.
+**A10 SSRF.** Monitors, webhooks and chat integrations connect to
+tenant-supplied targets. Every outbound path goes through the guard in
+`packages/notifications/src/security/ssrf.ts`, in two layers that both have to
+hold:
+
+- **Before connecting** — `validateUrl` (HTTP paths) or `validateHost` (raw
+  TCP/TLS probes) rejects loopback, private, link-local, CGNAT and
+  cloud-metadata targets given as IP literals, including IPv6 forms that embed
+  an IPv4 address. This layer is required: Node does not call a custom `lookup`
+  for an IP-literal host.
+- **At connect time** — `createSecureLookup` validates the address a name
+  actually resolves to, which closes DNS rebinding.
+
+HTTP probes re-validate every redirect hop; webhook deliveries follow none. The
+API also rejects such targets when a monitor is saved, as early feedback only —
+the connect-time checks are the control. `SSRF_ALLOW_PRIVATE_NETWORKS=true`
+switches the guard off for self-hosted installs that monitor their own network;
+never set it on a multi-tenant deployment.
 
 ## Operational practices
 

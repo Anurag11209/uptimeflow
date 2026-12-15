@@ -159,9 +159,27 @@ export function isBlockedIpv6(ip: string): boolean {
   if (g.slice(0, 6).every((x) => x === 0) && (g[6] !== 0 || g[7] !== 0)) {
     return isBlockedIpv4(groupsToV4(g[6]!, g[7]!));
   }
+  // IPv4-translated ::ffff:0:a.b.c.d (SIIT, RFC 7915)
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) {
+    return isBlockedIpv4(groupsToV4(g[6]!, g[7]!));
+  }
+  // NAT64 well-known prefix 64:ff9b::/96 — a translator forwards to the
+  // embedded IPv4 address, so classify by that address.
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+    return isBlockedIpv4(groupsToV4(g[6]!, g[7]!));
+  }
+  // NAT64 local-use prefix 64:ff9b:1::/48 (RFC 8215): operator-local translation.
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true;
+  // 6to4 2002::/16 carries an IPv4 address in the next 32 bits.
+  if (g[0] === 0x2002) return isBlockedIpv4(groupsToV4(g[1]!, g[2]!));
+  // Teredo 2001::/32 tunnels to an obfuscated IPv4 endpoint.
+  if (g[0] === 0x2001 && g[1] === 0) return true;
+  if (g[0] === 0x2001 && g[1] === 0xdb8) return true; // 2001:db8::/32 documentation
+  if (g[0] === 0x100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true; // 100::/64 discard-only
   const first = g[0]!;
   if (first >= 0xfc00 && first <= 0xfdff) return true; // fc00::/7 unique-local
   if (first >= 0xfe80 && first <= 0xfebf) return true; // fe80::/10 link-local
+  if (first >= 0xfec0 && first <= 0xfeff) return true; // fec0::/10 site-local (deprecated)
   if ((first & 0xff00) === 0xff00) return true; // ff00::/8 multicast
   return false;
 }
@@ -206,15 +224,39 @@ export function validateUrl(raw: string, opts?: SsrfOptions): URL {
   const host = normalizeHost(url.hostname);
   if (!host) throw new SsrfError("URL has no hostname", "ssrf_invalid_url");
 
-  if (!allowPrivateNetworks(opts)) {
-    if (BLOCKED_HOSTNAMES.has(host) || host === "localhost" || host.endsWith(".localhost")) {
-      throw new SsrfError(`Blocked hostname "${host}"`, "ssrf_blocked_host");
-    }
-    if (isIP(host) && isBlockedIp(host)) {
-      throw new SsrfError(`Blocked IP address "${host}"`, "ssrf_blocked");
-    }
-  }
+  if (!allowPrivateNetworks(opts)) assertPublicHost(host);
   return url;
+}
+
+/** Hostname denylist + literal-IP classification on an already-normalized host. */
+function assertPublicHost(host: string): void {
+  if (BLOCKED_HOSTNAMES.has(host) || host === "localhost" || host.endsWith(".localhost")) {
+    throw new SsrfError(`Blocked hostname "${host}"`, "ssrf_blocked_host");
+  }
+  if (isIP(host) && isBlockedIp(host)) {
+    throw new SsrfError(`Blocked IP address "${host}"`, "ssrf_blocked");
+  }
+}
+
+/**
+ * Synchronous host safety check for raw-socket paths (net / tls) that have no
+ * URL to run through `validateUrl`.
+ *
+ * `createSecureLookup` alone is NOT enough there: Node only calls a custom
+ * `lookup` for names. An IP-literal host (127.0.0.1, 10.0.0.5,
+ * 169.254.169.254, ::1) skips resolution entirely, so it would connect
+ * unchecked. Every caller that hands a user-supplied host to net/tls must call
+ * this first, and still pass `createSecureLookup()` so names are validated at
+ * connect time.
+ *
+ * Returns the normalized host (IPv6 brackets and a trailing dot stripped,
+ * lowercased) to connect to. Throws SsrfError on reject.
+ */
+export function validateHost(rawHost: string, opts?: SsrfOptions): string {
+  const host = normalizeHost(rawHost.trim());
+  if (!host) throw new SsrfError("Host is empty", "ssrf_invalid_host");
+  if (!allowPrivateNetworks(opts)) assertPublicHost(host);
+  return host;
 }
 
 // ─── DNS resolution + classification ────────────────────────────────────────

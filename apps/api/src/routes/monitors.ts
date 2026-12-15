@@ -126,6 +126,14 @@ function handleServiceError(error: unknown, res: import("express").Response): bo
     URL_REQUIRED: [422, "A URL is required for this monitor type."],
     HOST_REQUIRED: [422, "A host is required for this monitor type."],
     PORT_REQUIRED: [422, "A port is required for this monitor type."],
+    HOST_NOT_ALLOWED: [
+      422,
+      "That host cannot be monitored: loopback, private, link-local and cloud-metadata addresses are not allowed.",
+    ],
+    URL_NOT_ALLOWED: [
+      422,
+      "That URL cannot be monitored: loopback, private, link-local and cloud-metadata addresses are not allowed.",
+    ],
     UNSUPPORTED_TYPE: [422, "The GRPC monitor type is not yet supported."],
     INVALID_GROUP: [422, "Group not found or does not belong to this organization."],
     INVALID_ESCALATION_POLICY: [
