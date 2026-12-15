@@ -1,28 +1,43 @@
-import { pino, type Logger } from "pino";
+import { pino, type DestinationStream, type Logger, type LoggerOptions } from "pino";
 import { Counter, Histogram, Registry, collectDefaultMetrics } from "prom-client";
 import type { RequestHandler } from "express";
 import type { Env } from "./env.js";
+import { REDACTED } from "./log-redaction.js";
 
 export type { Logger };
 
-export function createLogger(env: Pick<Env, "LOG_LEVEL" | "OTEL_SERVICE_NAME">): Logger {
-  return pino({
+/**
+ * The process logger. `destination` is where records are written; it defaults
+ * to stdout and exists so a test can read back exactly what would be logged.
+ */
+export function createLogger(
+  env: Pick<Env, "LOG_LEVEL" | "OTEL_SERVICE_NAME">,
+  destination?: DestinationStream,
+): Logger {
+  const options: LoggerOptions = {
     level: env.LOG_LEVEL,
     base: { service: env.OTEL_SERVICE_NAME },
     timestamp: pino.stdTimeFunctions.isoTime,
     formatters: { level: (label) => ({ level: label }) },
+    // A second layer for anything logged outside the request logger, which
+    // scrubs its own records more thoroughly (see log-redaction.ts).
     redact: {
       paths: [
         "req.headers.authorization",
         "req.headers.cookie",
+        'req.headers["x-api-key"]',
+        'req.headers["proxy-authorization"]',
+        'req.headers["stripe-signature"]',
         'res.headers["set-cookie"]',
         "*.password",
         "*.token",
         "*.secret",
+        "*.apiKey",
       ],
-      censor: "[redacted]",
+      censor: REDACTED,
     },
-  });
+  };
+  return destination ? pino(options, destination) : pino(options);
 }
 
 export interface Metrics {

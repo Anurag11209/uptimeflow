@@ -29,6 +29,12 @@ function errorBody(code: ApiErrorBody["error"]["code"], message: string): ApiErr
  * Returns 200 for handled, duplicate, and ignored events so Stripe stops
  * retrying; only an unexpected processing error returns 500 to trigger a retry.
  */
+/** Size of a raw request body, for the log line that replaces its contents. */
+function bodyLength(body: unknown): number {
+  if (Buffer.isBuffer(body)) return body.length;
+  return typeof body === "string" ? Buffer.byteLength(body) : 0;
+}
+
 export function stripeWebhookRouter(deps: StripeWebhookDeps): Router {
   const router = Router();
 
@@ -49,7 +55,15 @@ export function stripeWebhookRouter(deps: StripeWebhookDeps): Router {
       const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body));
       event = deps.provider.verifyWebhook(body, signature) as unknown as StripeEventLike;
     } catch (err) {
-      deps.logger.warn({ err }, "stripe webhook signature verification failed");
+      // Not the error object: Stripe attaches the signature header and the
+      // whole request body to it. This route is unauthenticated, so logging
+      // those would let anyone write 100 KB of their choosing to the log per
+      // request — and would copy a genuine event's billing details into it
+      // whenever the secret is out of step.
+      deps.logger.warn(
+        { reason: err instanceof Error ? err.message : "unknown error", bodyBytes: bodyLength(req.body) },
+        "stripe webhook signature verification failed",
+      );
       res.status(400).json(errorBody("bad_request", "Invalid webhook signature."));
       return;
     }
