@@ -6,9 +6,11 @@ import { enqueueEmail, type EmailQueue } from "@backend-uptime/notifications";
 import type { AuditEvent } from "@backend-uptime/shared";
 import type { Redis } from "ioredis";
 import { ac, orgAccessRoles } from "./permissions.js";
+import { roleCeilingHook } from "./role-ceiling.js";
 import { createSeatEnforcementHooks, type SeatLimitGate } from "./seat-limits.js";
 
 export { ac, orgAccessRoles } from "./permissions.js";
+export { roleCeilingHook, roleCeilingViolation } from "./role-ceiling.js";
 export { createSeatEnforcementHooks, enforceSeat, type SeatLimitGate } from "./seat-limits.js";
 
 export interface OAuthProviderCredentials {
@@ -190,6 +192,10 @@ export function createAuth(options: CreateAuthOptions) {
         },
       },
     },
+
+    // Who may hand out which role. Better Auth checks the permission
+    // (`member:update`, `invitation:create`) but not the role being granted.
+    hooks: { before: roleCeilingHook },
 
     plugins: [
       organization({
