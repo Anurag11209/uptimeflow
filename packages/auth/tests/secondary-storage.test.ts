@@ -145,6 +145,12 @@ const guess = (auth: Auth, n: number, address: string) =>
 const SIGN_IN_LIMIT = 3;
 const notLimited = (statuses: number[]) => statuses.filter((status) => status !== 429).length;
 
+// Every attempt that gets past the limiter goes on to a real password hash,
+// which is slow by design. The controls let all of theirs through, so they
+// send fewer and are given room to finish on a busy machine.
+const CONTROL_ATTEMPTS = 8;
+const CONTROL_TIMEOUT_MS = 30_000;
+
 describe("sign-in attempts sent at the same moment", () => {
   it("are counted one by one: only the allowed number get through", async () => {
     const auth = makeAuth(createSecondaryStorage(asRedis(new FakeRedis())));
@@ -156,14 +162,20 @@ describe("sign-in attempts sent at the same moment", () => {
     expect(statuses.filter((status) => status === 429)).toHaveLength(20 - SIGN_IN_LIMIT);
   });
 
-  it("all got through with storage that could only read, then write", async () => {
-    // The control: the same 20 requests against the storage as it was.
-    const auth = makeAuth(legacyStorage(new FakeRedis()));
+  it(
+    "all got through with storage that could only read, then write",
+    async () => {
+      // The control: simultaneous requests against the storage as it was.
+      const auth = makeAuth(legacyStorage(new FakeRedis()));
 
-    const responses = await Promise.all(Array.from({ length: 20 }, (_, n) => guess(auth, n, "198.51.100.2")));
+      const responses = await Promise.all(
+        Array.from({ length: CONTROL_ATTEMPTS }, (_, n) => guess(auth, n, "198.51.100.2")),
+      );
 
-    expect(notLimited(responses.map((response) => response.status))).toBeGreaterThan(SIGN_IN_LIMIT);
-  });
+      expect(notLimited(responses.map((response) => response.status))).toBeGreaterThan(SIGN_IN_LIMIT);
+    },
+    CONTROL_TIMEOUT_MS,
+  );
 
   it("are limited per address, not across addresses", async () => {
     const auth = makeAuth(createSecondaryStorage(asRedis(new FakeRedis())));

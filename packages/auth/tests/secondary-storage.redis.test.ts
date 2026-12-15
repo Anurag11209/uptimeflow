@@ -122,10 +122,10 @@ suite("secondary storage on a real Redis", () => {
     });
   }
 
-  async function simultaneousGuesses(secondaryStorage: SecondaryStorage, from: string): Promise<number> {
+  async function simultaneousGuesses(secondaryStorage: SecondaryStorage, from: string, attempts: number): Promise<number> {
     const auth = makeAuth(secondaryStorage);
     const responses = await Promise.all(
-      Array.from({ length: 30 }, (_, n) =>
+      Array.from({ length: attempts }, (_, n) =>
         auth.handler(
           new Request(`${BASE}/api/auth/sign-in/email`, {
             method: "POST",
@@ -139,9 +139,12 @@ suite("secondary storage on a real Redis", () => {
   }
 
   it("lets exactly three of thirty simultaneous sign-in attempts through", async () => {
-    expect(await simultaneousGuesses(storage, address(1))).toBe(3);
+    expect(await simultaneousGuesses(storage, address(1), 30)).toBe(3);
   });
 
+  // Every attempt that gets past the limiter goes on to a real password hash,
+  // which is slow by design. The control lets all of its attempts through, so
+  // it sends fewer and is given room to finish on a busy machine.
   it("let more than three through when the storage could only read, then write", async () => {
     // The control: the storage as it was, on the same server.
     const legacy: SecondaryStorage = {
@@ -155,6 +158,6 @@ suite("secondary storage on a real Redis", () => {
       },
     };
 
-    expect(await simultaneousGuesses(legacy, address(2))).toBeGreaterThan(3);
-  });
+    expect(await simultaneousGuesses(legacy, address(2), 8)).toBeGreaterThan(3);
+  }, 30_000);
 });
