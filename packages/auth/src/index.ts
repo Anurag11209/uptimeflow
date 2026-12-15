@@ -91,6 +91,9 @@ export function createAuth(options: CreateAuthOptions) {
       minPasswordLength: 12,
       maxPasswordLength: 128,
       resetPasswordTokenExpiresIn: HOUR,
+      // A reset is how an account is taken back from someone who knows the old
+      // password, so every session that password ever opened has to end with it.
+      revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => {
         await enqueueEmail(options.emailQueue, {
           template: "reset_password",
