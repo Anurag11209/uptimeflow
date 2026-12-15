@@ -1,16 +1,32 @@
 import { Socket } from "node:net";
-import { createSecureLookup } from "@backend-uptime/notifications";
+import { createSecureLookup, SsrfError, validateHost } from "@backend-uptime/notifications";
 import type { MonitorSnapshot, Probe, ProbeContext, ProbeSignal } from "../types.js";
 
 /** Default L4 reachability port when a ping monitor omits one. */
 const DEFAULT_PING_PORT = 443;
 
 function tcpConnect(
-  host: string,
+  rawHost: string,
   port: number,
   monitor: MonitorSnapshot,
   ctx: ProbeContext,
 ): Promise<ProbeSignal> {
+  // SSRF guard, part 1: classify the host before any socket exists. Node never
+  // calls `lookup` for an IP literal, so without this a host of 127.0.0.1 or
+  // 169.254.169.254 would connect unchecked.
+  let host: string;
+  try {
+    host = validateHost(rawHost);
+  } catch (err) {
+    if (!(err instanceof SsrfError)) throw err;
+    return Promise.resolve({
+      reachable: false,
+      responseMs: 0,
+      errorType: "blocked",
+      errorMessage: err.message,
+    });
+  }
+
   const started = performance.now();
 
   return new Promise<ProbeSignal>((resolve) => {
@@ -46,7 +62,7 @@ function tcpConnect(
       fail(type, err.message);
     });
 
-    // SSRF guard: validate + pin the resolved IP at connect time.
+    // SSRF guard, part 2: for names, validate + pin the resolved IP at connect time.
     socket.connect({ host, port, lookup: createSecureLookup() });
   });
 }
