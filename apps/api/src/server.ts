@@ -233,12 +233,14 @@ export function createServer(deps: ServerDeps): Express {
 
   app.use(express.json({ limit: "1mb" }));
 
-  // Unauthenticated infrastructure endpoints (not rate limited).
+  // Infrastructure endpoints (not rate limited). /healthz and /readyz are
+  // open; /metrics and /internal/* require the operations token.
   app.use(healthRouter({ prisma: deps.prisma, redis: deps.redis }));
   app.use(metricsRouter({ registry: deps.metrics.registry, env: deps.env }));
   app.use(
     emailHealthRouter({
       emailProvider: deps.emailProvider ?? new LoggingEmailProvider(deps.logger),
+      env: deps.env,
     }),
   );
   // Edge hostname → status-page resolution (Caddy TLS ask + public renderer).

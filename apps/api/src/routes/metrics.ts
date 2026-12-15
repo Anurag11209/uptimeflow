@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { Registry } from "prom-client";
 import type { Env } from "../env.js";
+import { requireOpsToken } from "../middleware/ops-token.js";
 
 /**
  * Prometheus scrape endpoint. In production a bearer token is required
@@ -12,15 +13,7 @@ export function metricsRouter(deps: {
 }): Router {
   const router = Router();
 
-  router.get("/metrics", async (req, res) => {
-    const token = deps.env.METRICS_TOKEN;
-    if (token) {
-      const header = req.headers.authorization ?? "";
-      if (header !== `Bearer ${token}`) {
-        res.status(401).json({ error: { code: "unauthorized", message: "Invalid metrics token." } });
-        return;
-      }
-    }
+  router.get("/metrics", requireOpsToken(deps.env), async (_req, res) => {
     res.setHeader("Content-Type", deps.registry.contentType);
     res.send(await deps.registry.metrics());
   });

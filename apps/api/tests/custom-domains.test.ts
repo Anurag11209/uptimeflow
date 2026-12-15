@@ -424,7 +424,10 @@ describe("domain resolution edge endpoints", () => {
   it("public resolve returns the status page for a verified host", async () => {
     const res = await request(edgeApp).get("/v1/public/status-pages/resolve?host=status.acme.com");
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ organizationId: "org_demo", statusPageId: "page_1" });
+    // Exactly the hostname and the slug it renders — no internal ids.
+    expect(Object.keys(res.body).sort()).toEqual(["domain", "slug"]);
+    expect(JSON.stringify(res.body)).not.toContain("org_demo");
+    expect(JSON.stringify(res.body)).not.toContain("page_1");
   });
 
   it("public resolve 404s for an unknown host", async () => {

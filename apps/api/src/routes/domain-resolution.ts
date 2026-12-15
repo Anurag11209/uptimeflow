@@ -13,16 +13,19 @@ export interface DomainResolutionDeps {
  *       The Caddy on-demand-TLS "ask" endpoint. Caddy calls it before issuing a
  *       Let's Encrypt cert for an SNI it hasn't seen; we return 200 only for a
  *       VERIFIED domain, so unverified/unknown hosts can't trigger cert
- *       issuance (prevents Let's Encrypt rate-limit abuse). In production this
- *       is network-restricted to the edge.
+ *       issuance (prevents Let's Encrypt rate-limit abuse). Nothing restricts
+ *       it to the edge: the load balancer forwards /v1/* from anywhere, so it
+ *       must stay a yes/no answer about a hostname the caller already has.
  *
  *   • GET /v1/public/status-pages/resolve?host=<host>
- *       Used by the public status-page renderer (deferred) to map a custom
- *       hostname to its status page / org. 404 for unverified/unknown.
+ *       Used by the web app to map a custom hostname to the status page it
+ *       should render. 404 for unverified/unknown.
  *
  * Mounted before auth + the rate limiter: Caddy may hit the authorize endpoint
  * once per TLS handshake, and neither carries tenant credentials (the hostname
- * IS the lookup key).
+ * IS the lookup key). Both are therefore open to anyone, and answer with
+ * nothing beyond what that hostname already serves publicly — in particular no
+ * organization or status-page ids.
  */
 export function domainResolutionRouter(deps: DomainResolutionDeps): Router {
   const router = Router();
@@ -45,9 +48,9 @@ export function domainResolutionRouter(deps: DomainResolutionDeps): Router {
       res.status(404).json({ error: { code: "not_found", message: "Unknown or unverified domain." } });
       return;
     }
+    // Only what the renderer needs. The organization and status-page ids are
+    // internal identifiers and have no business on an unauthenticated endpoint.
     res.status(200).json({
-      organizationId: resolved.organizationId,
-      statusPageId: resolved.statusPageId,
       domain: resolved.domain,
       slug: resolved.slug,
     });
