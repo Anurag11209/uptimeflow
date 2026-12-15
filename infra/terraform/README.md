@@ -173,6 +173,16 @@ aws secretsmanager put-secret-value --secret-id $P/resend-api-key         --secr
 Force a new deployment so tasks pick up changed secrets:
 `aws ecs update-service --cluster uptimeflow-production --service uptimeflow-production-api --force-new-deployment`.
 
+Until a real value is stored, the API reads `CHANGE_ME` as "not set": billing
+and that OAuth provider stay off, the Stripe webhook answers 503, and startup
+logs the names of the secrets it ignored. The placeholder is never used as a
+credential.
+
+Store each pair in the same step — the Stripe API key with the webhook secret,
+and each OAuth client id with its client secret. A real value next to a
+placeholder fails startup (the new tasks exit and the running ones stay), as
+does a webhook secret that is not a Stripe `whsec_…` signing secret.
+
 ### DNS & SES
 
 - Point `web_domain`/`api_domain` at `alb_dns_name` (CNAME, or Route53 alias via

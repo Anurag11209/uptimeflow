@@ -8,8 +8,8 @@ import {
   createIntegrationDispatcher,
   createIntegrationQueue,
 } from "@backend-uptime/monitoring";
-import { createStripeBillingProvider, createStripeClient } from "@backend-uptime/billing";
 import { parseEmailConfig } from "@backend-uptime/config/email";
+import { billingProviderFromEnv } from "./billing-provider.js";
 import type { Env } from "./env.js";
 import type { SessionData } from "./context.js";
 import { createApiRateLimiter } from "./middleware/rate-limit.js";
@@ -57,13 +57,7 @@ export async function bootstrap(env: Env, logger: Logger): Promise<RunningApi> {
   // Stripe billing is optional: only wire the provider when fully configured
   // (secret + webhook secret). When absent, the webhook route answers 503 and
   // billing actions return a clear "not configured" error.
-  const billingProvider =
-    env.billingEnabled && env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET
-      ? createStripeBillingProvider({
-          stripe: createStripeClient(env.STRIPE_SECRET_KEY),
-          webhookSecret: env.STRIPE_WEBHOOK_SECRET,
-        })
-      : undefined;
+  const billingProvider = billingProviderFromEnv(env);
 
   const auth = createAuth({
     prisma,
