@@ -80,6 +80,17 @@ variable "log_level" {
   type = string
 }
 
+variable "trusted_proxy_hops" {
+  description = "Reverse proxies in front of the API that append to X-Forwarded-For. 1 = the load balancer alone; 2 = a CDN in front of it."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.trusted_proxy_hops >= 1 && var.trusted_proxy_hops <= 8 && floor(var.trusted_proxy_hops) == var.trusted_proxy_hops
+    error_message = "trusted_proxy_hops must be a whole number from 1 to 8: the API always sits behind at least the load balancer."
+  }
+}
+
 variable "email_from" {
   type = string
 }

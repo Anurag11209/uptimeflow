@@ -90,6 +90,15 @@ const schema = z
     RATE_LIMIT_POINTS: z.coerce.number().int().min(1).default(120),
     RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
 
+    // How many reverse proxies between the internet and this process append
+    // the address they saw to X-Forwarded-For: 1 behind the load balancer, 2
+    // with a CDN in front of it, 0 when clients connect directly. The client
+    // address is read that many hops back and nothing further left is
+    // believed — rate limits and audit logs are keyed on it. Too high and a
+    // client can choose its own address; too low and every client shares the
+    // proxy's. Unset: 1 in production, 0 otherwise.
+    TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(8).optional(),
+
     ENABLE_OPENAPI_REFERENCE: booleanString.optional(),
 
     OTEL_EXPORTER_OTLP_ENDPOINT: z.string().url().optional(),
@@ -156,7 +165,16 @@ export type Env = z.infer<typeof schema> & {
    * feature is off.
    */
   ignoredPlaceholderSecrets: string[];
+  /** Resolved TRUSTED_PROXY_HOPS — Express's `trust proxy` hop count. */
+  trustedProxyHops: number;
 };
+
+/** TRUSTED_PROXY_HOPS when set; otherwise one hop (the load balancer) in production. */
+export function resolveTrustedProxyHops(
+  env: Pick<z.infer<typeof schema>, "TRUSTED_PROXY_HOPS" | "NODE_ENV">,
+): number {
+  return env.TRUSTED_PROXY_HOPS ?? (env.NODE_ENV === "production" ? 1 : 0);
+}
 
 export function parseEnv(source: NodeJS.ProcessEnv): Env {
   const result = schema.safeParse(source);
@@ -180,5 +198,6 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
       const raw = source[key];
       return typeof raw === "string" && isPlaceholderSecret(raw);
     }),
+    trustedProxyHops: resolveTrustedProxyHops(env),
   };
 }

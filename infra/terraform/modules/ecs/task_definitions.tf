@@ -30,6 +30,7 @@ resource "aws_ecs_task_definition" "api" {
       { name = "BETTER_AUTH_URL", value = var.better_auth_url },
       { name = "WEB_URL", value = var.web_url },
       { name = "CORS_ORIGINS", value = var.cors_origins },
+      { name = "TRUSTED_PROXY_HOPS", value = tostring(var.trusted_proxy_hops) },
       { name = "EMAIL_PROVIDER", value = "ses" },
       { name = "EMAIL_FROM", value = var.email_from },
       { name = "AWS_REGION", value = var.ses_region },
