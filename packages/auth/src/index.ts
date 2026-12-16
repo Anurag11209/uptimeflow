@@ -8,10 +8,12 @@ import type { Redis } from "ioredis";
 import { createAccountClaim } from "./account-claim.js";
 import { ac, orgAccessRoles } from "./permissions.js";
 import { createSeatEnforcementHooks, type SeatLimitGate } from "./seat-limits.js";
+import { createSecondaryStorage } from "./secondary-storage.js";
 
 export { createAccountClaim } from "./account-claim.js";
 export { ac, orgAccessRoles } from "./permissions.js";
 export { createSeatEnforcementHooks, enforceSeat, type SeatLimitGate } from "./seat-limits.js";
+export { createSecondaryStorage, type SecondaryStorage } from "./secondary-storage.js";
 
 export interface OAuthProviderCredentials {
   clientId: string;
@@ -76,17 +78,9 @@ export function createAuth(options: CreateAuthOptions) {
 
     database: prismaAdapter(options.prisma, { provider: "postgresql" }),
 
-    // Session + rate-limit hot path served from Redis instead of Postgres.
-    secondaryStorage: {
-      get: (key) => options.redis.get(`ba:${key}`),
-      set: async (key, value, ttl) => {
-        if (ttl) await options.redis.set(`ba:${key}`, value, "EX", ttl);
-        else await options.redis.set(`ba:${key}`, value);
-      },
-      delete: async (key) => {
-        await options.redis.del(`ba:${key}`);
-      },
-    },
+    // Session + rate-limit hot path served from Redis instead of Postgres,
+    // with the atomic operations the rate limiter and single-use tokens need.
+    secondaryStorage: createSecondaryStorage(options.redis),
 
     session: {
       expiresIn: 30 * DAY,
