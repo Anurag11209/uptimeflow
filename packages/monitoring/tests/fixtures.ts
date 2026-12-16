@@ -61,6 +61,43 @@ export interface MockPrismaOptions {
   monitorRow?: Record<string, unknown> | null;
   /** Number of recent incidents detectFlapping sees (>= FLAP_THRESHOLD ⇒ flapping). */
   incidentCount?: number;
+  /** Stored windows, filtered by the pipeline's own query (overrides `maintenance`). */
+  maintenanceWindows?: FakeMaintenanceWindow[];
+}
+
+/** A stored maintenance window, as the pipeline's query sees it. */
+export interface FakeMaintenanceWindow {
+  id: string;
+  organizationId: string;
+  monitorIds: string[];
+  startsAt: Date;
+  endsAt: Date;
+  suppressAlerts: boolean;
+  deletedAt: Date | null;
+}
+
+interface MaintenanceWhere {
+  organizationId?: string;
+  deletedAt?: null;
+  suppressAlerts?: boolean;
+  startsAt?: { lte: Date };
+  endsAt?: { gte: Date };
+  monitors?: { some: { id: string } };
+}
+
+/**
+ * Applies a `where` the way the database would: a condition that is not in
+ * the query does not filter. That is the point — a query that forgets
+ * `deletedAt: null` gets deleted rows back, here as in PostgreSQL.
+ */
+function matchesWindow(w: FakeMaintenanceWindow, where: MaintenanceWhere): boolean {
+  if (where.organizationId !== undefined && w.organizationId !== where.organizationId) return false;
+  if ("deletedAt" in where && where.deletedAt === null && w.deletedAt !== null) return false;
+  if (where.suppressAlerts !== undefined && w.suppressAlerts !== where.suppressAlerts) return false;
+  if (where.startsAt && !(w.startsAt <= where.startsAt.lte)) return false;
+  if (where.endsAt && !(w.endsAt >= where.endsAt.gte)) return false;
+  if (where.monitors && !w.monitorIds.includes(where.monitors.some.id)) return false;
+  return true;
 }
 
 /** Capturing alert dispatcher double for pipeline tests. */
@@ -111,7 +148,13 @@ export function mockPrisma(options: MockPrismaOptions = {}): {
 
   const prisma = {
     maintenanceWindow: {
-      findFirst: async () => (options.maintenance ? { id: "mw_1" } : null),
+      findFirst: async ({ where }: { where: MaintenanceWhere }) => {
+        if (options.maintenanceWindows) {
+          const match = options.maintenanceWindows.find((w) => matchesWindow(w, where));
+          return match ? { id: match.id } : null;
+        }
+        return options.maintenance ? { id: "mw_1" } : null;
+      },
     },
     checkResult: {
       create: async ({ data }: { data: Record<string, unknown> }) => {
