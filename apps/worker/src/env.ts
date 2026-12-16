@@ -1,5 +1,17 @@
 import { z } from "zod";
 
+/**
+ * An optional setting that `.env.example` ships blank (`KEY=`): read the empty
+ * string `--env-file` produces as unset, so the default applies or the setting
+ * stays off. Required settings are not wrapped.
+ */
+function blankAsUnset<T extends z.ZodTypeAny>(inner: T) {
+  return z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    inner,
+  );
+}
+
 const schema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -13,14 +25,14 @@ const schema = z
 
     EMAIL_PROVIDER: z.enum(["smtp", "resend", "ses"]).default("smtp"),
     EMAIL_FROM: z.string().default("Backend Uptime <noreply@backenduptime.local>"),
-    RESEND_API_KEY: z.string().optional(),
+    RESEND_API_KEY: blankAsUnset(z.string().optional()),
     SMTP_URL: z.string().default("smtp://localhost:1025"),
 
     // Amazon SES (used when EMAIL_PROVIDER=ses). Credentials are optional — the
     // AWS default credential chain (IAM role) applies when omitted.
     AWS_REGION: z.string().default("us-east-1"),
-    AWS_ACCESS_KEY_ID: z.string().optional(),
-    AWS_SECRET_ACCESS_KEY: z.string().optional(),
+    AWS_ACCESS_KEY_ID: blankAsUnset(z.string().optional()),
+    AWS_SECRET_ACCESS_KEY: blankAsUnset(z.string().optional()),
     EMAIL_MAX_RETRIES: z.coerce.number().int().min(1).max(10).default(3),
 
     /** Parallel email jobs per worker process. */
@@ -53,7 +65,7 @@ const schema = z
      */
     ROLLUP_LOOKBACK_DAYS: z.coerce.number().int().min(0).max(30).default(2),
 
-    OTEL_SERVICE_NAME: z.string().default("backend-uptime-worker"),
+    OTEL_SERVICE_NAME: blankAsUnset(z.string().default("backend-uptime-worker")),
     LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
   })
   .superRefine((env, ctx) => {

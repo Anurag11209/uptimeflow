@@ -7,6 +7,12 @@ plus Postgres and Redis.
 ## Local & self-host (Docker Compose)
 
 ```bash
+# 0. Install dependencies, generate the Prisma client (install alone doesn't),
+#    and copy the env defaults (used as-is locally)
+pnpm install
+pnpm db:generate
+cp .env.example .env
+
 # 1. Bring up infra
 docker compose up -d postgres redis mailpit
 
@@ -14,13 +20,17 @@ docker compose up -d postgres redis mailpit
 pnpm db:migrate
 pnpm db:seed
 
-# 3a. Dev with hot reload (recommended)
+# 3a. Dev with hot reload (recommended) — builds the workspace packages first
 pnpm dev
 
 # 3b. …or run the full containerized stack
 docker compose up --build
 ```
 
+- `.env.example` points at the ports `docker-compose.yml` publishes (Postgres
+  5432, Redis 6379, Mailpit 1025). If one is taken on your machine, remap it in
+  an untracked `docker-compose.override.yml` and change the matching URL in
+  `.env` — see the README quick start.
 - Web: http://localhost:3000 · API: http://localhost:4000
 - Mailpit (captured emails): http://localhost:8025
 - Optional observability: `docker compose --profile observability up -d`

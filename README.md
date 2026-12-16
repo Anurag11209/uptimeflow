@@ -46,8 +46,9 @@ Prerequisites: **Node ≥ 22**, **pnpm 9**, and **Docker** (for Postgres, Redis,
 and Mailpit).
 
 ```bash
-# 1. Install dependencies
+# 1. Install dependencies and generate the Prisma client (install alone doesn't)
 pnpm install
+pnpm db:generate
 
 # 2. Copy env defaults (works as-is for local dev)
 cp .env.example .env
@@ -59,8 +60,21 @@ docker compose up -d postgres redis mailpit
 pnpm db:migrate
 pnpm db:seed
 
-# 5. Run everything with hot reload
+# 5. Run everything with hot reload (builds the workspace packages first)
 pnpm dev
+```
+
+Port already taken on your machine (say another project's Postgres on 5432)?
+Publish the container elsewhere with a local, untracked
+`docker-compose.override.yml` — Compose merges it automatically and git ignores
+it — and point `DATABASE_URL` in your `.env` at the same port:
+
+```yaml
+# docker-compose.override.yml (not committed)
+services:
+  postgres:
+    ports: !override
+      - "5433:5432"
 ```
 
 Then open:
@@ -78,7 +92,8 @@ since local email goes to Mailpit, not a real inbox.
 
 ## Environment
 
-`.env.example` documents every variable. The essentials:
+`.env.example` documents every variable. An optional variable left blank
+(`KEY=`) counts as unset, exactly as if the line were missing. The essentials:
 
 | Variable | Purpose |
 |---|---|
@@ -141,8 +156,8 @@ for one workspace.
   read-heavy. Its client API surface evolves across `1.2.x` minors — if you
   bump the version, re-check the `authClient.*` calls in `apps/web/lib`.
 - **No `pnpm install` has been run in this delivery** — run it yourself so the
-  lockfile resolves against your platform. The first `pnpm build` compiles
-  workspace packages before the apps that import them.
+  lockfile resolves against your platform. `pnpm dev` and `pnpm build` both
+  compile the workspace packages before the apps that import them.
 - Under pure ESM, full OpenTelemetry auto-instrumentation can need a Node
   loader flag depending on instrumentation versions; see
   `docs/deployment.md`.
