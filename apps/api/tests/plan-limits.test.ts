@@ -47,7 +47,11 @@ interface FakeOpts {
 function fakePrisma(opts: FakeOpts): PrismaClient {
   const plansByTier = opts.plansByTier ?? { FREE, GROWTH };
   return {
-    subscription: { findUnique: async () => opts.subscription ?? null },
+    // A real row always has a status; fixtures that do not care are paid-up.
+    subscription: {
+      findUnique: async () =>
+        opts.subscription ? { status: "ACTIVE", ...opts.subscription } : null,
+    },
     billingPlan: {
       findUnique: async ({ where }: { where: { tier: string } }) => plansByTier[where.tier] ?? null,
     },

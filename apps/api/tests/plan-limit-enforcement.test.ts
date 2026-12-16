@@ -97,6 +97,7 @@ function makeStore(seeds: Record<string, OrgSeed>) {
     subscriptions.set(orgId, {
       organizationId: orgId,
       plan: seed.tier,
+      status: "ACTIVE",
       monitorLimit: seed.monitorLimit ?? null,
       billingPlan: PLANS[seed.tier],
     });

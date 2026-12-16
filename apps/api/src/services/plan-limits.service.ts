@@ -1,5 +1,5 @@
 import { AppError } from "@backend-uptime/shared";
-import type { PrismaClient, PlanTier } from "@backend-uptime/db";
+import type { PrismaClient, PlanTier, SubscriptionStatus } from "@backend-uptime/db";
 
 /** Countable resources whose creation is capped by the plan. */
 export type LimitedResource = "monitor" | "seat" | "statusPage";
@@ -56,6 +56,28 @@ const FREE_FALLBACK: EffectiveLimits = {
   meteredAllowances: { sms: 0, voice_minutes: 0 },
 };
 
+/**
+ * Subscription states in which the subscribed plan's limits apply.
+ *
+ * A subscription row names a plan as soon as checkout starts — before any
+ * payment has succeeded — and keeps naming it after payments stop. Only these
+ * states mean the plan is being paid for, or is inside Stripe's retry window
+ * (PAST_DUE). In every other state (INCOMPLETE, UNPAID, CANCELED) the
+ * organization gets the FREE limits, whatever plan the row names.
+ *
+ * The web app draws the same line in `hasActivePaidSubscription`.
+ */
+const ENTITLED_STATUSES: ReadonlySet<SubscriptionStatus> = new Set<SubscriptionStatus>([
+  "TRIALING",
+  "ACTIVE",
+  "PAST_DUE",
+]);
+
+/** Whether a subscription in `status` confers its plan's limits. */
+export function isEntitledStatus(status: SubscriptionStatus | null | undefined): boolean {
+  return status != null && ENTITLED_STATUSES.has(status);
+}
+
 const RESOURCE_LABEL: Record<LimitedResource, string> = {
   monitor: "monitors",
   seat: "seats",
@@ -94,9 +116,14 @@ export function createPlanLimitsService(deps: { prisma: PrismaClient }): PlanLim
       include: { billingPlan: true },
     });
 
-    const plan =
-      subscription?.billingPlan ??
-      (await prisma.billingPlan.findUnique({ where: { tier: subscription?.plan ?? "FREE" } }));
+    // A subscription that is not being paid for confers nothing: its plan and
+    // any per-subscription override are ignored and the FREE limits apply.
+    const entitled = subscription !== null && isEntitledStatus(subscription.status);
+
+    const plan = entitled
+      ? (subscription.billingPlan ??
+        (await prisma.billingPlan.findUnique({ where: { tier: subscription.plan } })))
+      : await prisma.billingPlan.findUnique({ where: { tier: "FREE" } });
 
     if (!plan) return FREE_FALLBACK;
 
@@ -104,7 +131,7 @@ export function createPlanLimitsService(deps: { prisma: PrismaClient }): PlanLim
       tier: plan.tier,
       planName: plan.name,
       // A per-subscription monitor override (if set) wins over the plan default.
-      monitorLimit: subscription?.monitorLimit ?? plan.monitorLimit,
+      monitorLimit: (entitled ? subscription.monitorLimit : null) ?? plan.monitorLimit,
       seatLimit: plan.seatLimit,
       statusPageLimit: plan.statusPageLimit,
       smsEnabled: plan.smsEnabled,

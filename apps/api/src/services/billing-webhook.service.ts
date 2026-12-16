@@ -49,10 +49,13 @@ function mapStatus(stripeStatus: string | undefined): SubscriptionStatus {
     case "active":
       return "ACTIVE";
     case "past_due":
-    case "paused":
       return "PAST_DUE";
     case "canceled":
       return "CANCELED";
+    // `paused` is a trial that ended with no payment method: nothing is being
+    // collected, so it must not read as the PAST_DUE retry window (which keeps
+    // the plan's limits — see plan-limits.service.ts).
+    case "paused":
     case "unpaid":
       return "UNPAID";
     case "incomplete":
@@ -138,8 +141,25 @@ export function createBillingWebhookService(deps: {
     const canceledAt = unixToDate(sub.canceled_at);
     const currentPeriodEnd = unixToDate(sub.current_period_end) ?? periodEnd;
 
+    // Stripe does not deliver events in order. `incomplete` is only ever a
+    // subscription's first state — once paid, or failed for good, it never
+    // returns to it — so an INCOMPLETE snapshot of a subscription this row
+    // already holds in a later state is a late delivery. Applying it would
+    // strip a paying customer's plan (see plan-limits.service.ts), so the
+    // newer status is kept. The caller serializes events per organization,
+    // which is what makes this read-then-write safe.
+    const current = await tx.subscription.findUnique({
+      where: { organizationId },
+      select: { status: true, stripeSubscriptionId: true },
+    });
+    const lateInitialSnapshot =
+      status === "INCOMPLETE" &&
+      subId !== null &&
+      current?.stripeSubscriptionId === subId &&
+      current.status !== "INCOMPLETE";
+
     const common = {
-      status,
+      ...(lateInitialSnapshot ? {} : { status }),
       cancelAtPeriodEnd,
       canceledAt,
       ...(customerId ? { stripeCustomerId: customerId } : {}),
@@ -156,6 +176,7 @@ export function createBillingWebhookService(deps: {
       create: {
         organizationId,
         plan: (plan?.tier as PlanTier) ?? "FREE",
+        status,
         ...common,
       },
     });
@@ -203,6 +224,23 @@ export function createBillingWebhookService(deps: {
             // Can't attribute the event to a tenant — acknowledge & skip so
             // Stripe stops retrying, but record nothing.
             logger?.warn({ stripeEventId: event.id, type: event.type }, "stripe event: org unresolved");
+            return "ignored" as const;
+          }
+
+          // Serialize this organization's billing events. Stripe delivers them
+          // concurrently and out of order, and the effects below read the
+          // current row before writing, so two events for one organization
+          // must not interleave. NO KEY UPDATE keeps inserts that reference
+          // the organization (monitors, members, …) unblocked.
+          const locked = await tx.$queryRaw<{ id: string }[]>`
+            SELECT "id" FROM "organizations" WHERE "id" = ${organizationId} FOR NO KEY UPDATE`;
+          if (locked.length === 0) {
+            // Deleted organization (its subscription row went with it), or an
+            // id that never existed. Nothing to apply; acknowledge and skip.
+            logger?.warn(
+              { stripeEventId: event.id, type: event.type },
+              "stripe event: organization not found",
+            );
             return "ignored" as const;
           }
 
@@ -260,11 +298,23 @@ export function createBillingWebhookService(deps: {
             case "customer.subscription.deleted":
               await applyCancellation(tx, organizationId);
               break;
+            // Invoice events only move a subscription between ACTIVE and its
+            // retry window. They never lift one out of INCOMPLETE, UNPAID or
+            // CANCELED: an invoice names a customer, not necessarily this
+            // subscription, and a failed first payment must not turn an unpaid
+            // checkout into a PAST_DUE (still entitled) plan. Those transitions
+            // arrive as customer.subscription.updated with Stripe's own status.
             case "invoice.payment_succeeded":
-              await tx.subscription.updateMany({ where: { organizationId }, data: { status: "ACTIVE" } });
+              await tx.subscription.updateMany({
+                where: { organizationId, status: "PAST_DUE" },
+                data: { status: "ACTIVE" },
+              });
               break;
             case "invoice.payment_failed":
-              await tx.subscription.updateMany({ where: { organizationId }, data: { status: "PAST_DUE" } });
+              await tx.subscription.updateMany({
+                where: { organizationId, status: { in: ["ACTIVE", "TRIALING"] } },
+                data: { status: "PAST_DUE" },
+              });
               break;
           }
 

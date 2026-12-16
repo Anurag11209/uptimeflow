@@ -70,12 +70,18 @@ function makeFakePrisma(initialSub?: SubRow) {
         where,
         data,
       }: {
-        where: { organizationId: string };
+        where: { organizationId: string; status?: string | { in: string[] } };
         data: Partial<SubRow>;
       }) => {
         const s = subs.get(where.organizationId);
-        if (s) Object.assign(s, data);
-        return { count: s ? 1 : 0 };
+        const statusMatches =
+          where.status === undefined ||
+          (typeof where.status === "string"
+            ? s?.status === where.status
+            : where.status.in.includes(s?.status ?? ""));
+        if (!s || !statusMatches) return { count: 0 };
+        Object.assign(s, data);
+        return { count: 1 };
       },
     },
     billingPlan: {
@@ -100,6 +106,8 @@ function makeFakePrisma(initialSub?: SubRow) {
       },
     },
     auditLog: { create: async () => ({}) },
+    // The per-organization row lock; every organization in these tests exists.
+    $queryRaw: async () => [{ id: "org" }],
   };
 
   const prisma = {
@@ -172,8 +180,8 @@ describe("billing webhook service", () => {
     expect(store.invoiceRows).toHaveLength(1);
   });
 
-  it("payment_failed marks the subscription PAST_DUE and records a ledger row", async () => {
-    build(baseSub());
+  it("payment_failed marks an active subscription PAST_DUE and records a ledger row", async () => {
+    build({ ...baseSub(), status: "ACTIVE" });
     const outcome = await svc.handleEvent({
       id: "evt_pf_1",
       type: "invoice.payment_failed",
