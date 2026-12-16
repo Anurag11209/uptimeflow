@@ -56,7 +56,7 @@ export default function SignUpPage() {
     return (
       <AuthShell
         title="Check your inbox"
-        subtitle={`We sent a verification link to ${email}. Click it to activate your account, then sign in.`}
+        subtitle={`We sent a verification link to ${email}. Open it in this browser to activate your account.`}
         footer={
           <Link href="/sign-in" className="text-brand hover:underline">
             Back to sign in
@@ -65,7 +65,8 @@ export default function SignUpPage() {
       >
         <Alert tone="success">
           Account created. Email verification is required before your first
-          sign-in.
+          sign-in. Reading the email on another device? Sign in there first,
+          then open the link.
         </Alert>
       </AuthShell>
     );
