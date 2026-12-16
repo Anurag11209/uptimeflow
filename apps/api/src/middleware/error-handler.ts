@@ -2,6 +2,7 @@ import type { ErrorRequestHandler, RequestHandler } from "express";
 import { ZodError } from "zod";
 import { Prisma } from "@backend-uptime/db";
 import { AppError, type ApiErrorBody } from "@backend-uptime/shared";
+import { scrubUrl } from "../log-redaction.js";
 import type { Logger } from "../telemetry.js";
 
 export function notFoundHandler(): RequestHandler {
@@ -23,7 +24,7 @@ export function errorHandler(logger: Logger): ErrorRequestHandler {
 
     const appError = toAppError(err);
     if (appError.status >= 500) {
-      logger.error({ err, requestId: req.requestId, path: req.path }, "request failed");
+      logger.error({ err, requestId: req.requestId, path: scrubUrl(req.path) }, "request failed");
     }
 
     const body: ApiErrorBody = {

@@ -7,6 +7,44 @@ import type { CertInfo, MonitorSnapshot, Probe, ProbeContext, ProbeSignal } from
 const MAX_BODY_BYTES = 1_000_000;
 const MAX_REDIRECTS = 5;
 
+/**
+ * Header names that carry a credential: `Authorization`, `Cookie`, and the
+ * many custom spellings of an API key or token (`X-API-Key`, `X-Auth-Token`,
+ * `Private-Token`, `Ocp-Apim-Subscription-Key`, …). Deliberately broad — a
+ * harmless header withheld from a redirect costs nothing, a credential sent to
+ * the wrong host cannot be taken back.
+ */
+const CREDENTIAL_HEADER = /auth|cookie|token|secret|passw|signature|credential|session|key/i;
+
+/** Whether a request header is one that must not follow a redirect to another origin. */
+export function isCredentialHeader(name: string): boolean {
+  return CREDENTIAL_HEADER.test(name);
+}
+
+const DEFAULT_PORT: Record<string, string> = { "http:": "80", "https:": "443" };
+const portOf = (url: URL): string => url.port || DEFAULT_PORT[url.protocol] || "";
+
+/**
+ * Whether a redirect from `from` to `to` stays with the party the monitor's
+ * credentials were given to.
+ *
+ * Same scheme, host and port: yes. The one other case is the ordinary upgrade
+ * from http to https on the same host and the standard ports — the same server,
+ * now authenticated, and the credentials had already gone to it in the clear.
+ * Anything else (another host, another port, https down to http) is somewhere
+ * the monitor's owner did not name.
+ */
+export function redirectKeepsCredentials(from: URL, to: URL): boolean {
+  if (from.hostname !== to.hostname) return false;
+  if (from.protocol === to.protocol) return portOf(from) === portOf(to);
+  return from.protocol === "http:" && to.protocol === "https:" && portOf(from) === "80" && portOf(to) === "443";
+}
+
+/** `headers` without the ones that carry a credential. */
+export function withoutCredentialHeaders(headers: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => !isCredentialHeader(name)));
+}
+
 /** Map a Node socket/DNS error to a coarse failure bucket. */
 export function classifyHttpError(err: NodeJS.ErrnoException): string {
   const code = err.code ?? "";
@@ -58,6 +96,7 @@ interface SingleResponse {
 function performRequest(
   target: URL,
   monitor: MonitorSnapshot,
+  requestHeaders: Record<string, string>,
   ctx: ProbeContext,
 ): Promise<SingleResponse> {
   const isHttps = target.protocol === "https:";
@@ -65,7 +104,7 @@ function performRequest(
 
   const options: RequestOptions = {
     method: monitor.httpMethod ?? "GET",
-    headers: { "user-agent": "UptimeFlow/1.0", ...(monitor.requestHeaders ?? {}) },
+    headers: { "user-agent": "UptimeFlow/1.0", ...requestHeaders },
     timeout: monitor.timeoutSeconds * 1000,
     // Honour the monitor's TLS verification preference.
     rejectUnauthorized: isHttps ? monitor.verifySsl : undefined,
@@ -151,13 +190,20 @@ export const httpProbe: Probe = async (monitor, ctx) => {
     // Validate the initial URL shape (protocol/credentials/literal IP) up front.
     let current = validateUrl(monitor.url);
     let last: SingleResponse | undefined;
+    let requestHeaders = monitor.requestHeaders ?? {};
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      last = await performRequest(current, monitor, ctx);
+      last = await performRequest(current, monitor, requestHeaders, ctx);
       const isRedirect = last.statusCode >= 300 && last.statusCode < 400 && !!last.location;
       if (!isRedirect || !monitor.followRedirects || hop === MAX_REDIRECTS) break;
       // Re-validate every redirect hop — a redirect is a classic SSRF pivot.
-      current = validateUrl(new URL(last.location!, current).href);
+      const next = validateUrl(new URL(last.location!, current).href);
+      // The monitor's credentials were set for the URL its owner entered. Where
+      // that URL redirects is chosen by whoever answers it, so a hop to another
+      // origin goes without them — and they are not restored if a later hop
+      // leads back, since by then the chain has passed through a third party.
+      if (!redirectKeepsCredentials(current, next)) requestHeaders = withoutCredentialHeaders(requestHeaders);
+      current = next;
     }
 
     const responseMs = Math.round(performance.now() - started);
