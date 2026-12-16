@@ -28,6 +28,16 @@ storing parsed values on `req.validated`.
 privacy, and a least-privilege role model are designed in, not bolted on.
 Email enumeration is mitigated: forgot-password always returns success.
 
+A verification link shows that whoever opens it can read the mailbox, not that
+they chose the account's password — so an address can be registered by someone
+other than its owner. The API honours a link only in a browser already tied to
+the account: the one that signed up, one that has since submitted the account's
+password, or one holding a session for it (`packages/auth/src/account-claim.ts`).
+Opened anywhere else — by the real owner of an address a stranger registered,
+or by a mail scanner — the link changes nothing and signs nobody in. A password
+reset replaces the password and with it every earlier claim, which is how a
+mailbox owner takes such an account over.
+
 **A05 Security Misconfiguration.** `helmet` sets security headers;
 `x-powered-by` is disabled; CORS is an explicit allowlist with credentials;
 the body parser is capped at 1 MB. The metrics endpoint is bearer-guarded in

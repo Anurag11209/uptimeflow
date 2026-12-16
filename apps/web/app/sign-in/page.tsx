@@ -143,13 +143,14 @@ export default function SignInPage() {
             {resend === "sent" ? (
               <p className="mt-1">
                 We sent a new verification link to {email}. It is valid for one
-                hour — open it, and you will be signed in.
+                hour — open it in this browser, and you will be signed in.
               </p>
             ) : (
               <>
                 <p className="mt-1">
-                  The link from when you signed up may have expired, or never
-                  arrived. Send yourself a fresh one.
+                  Open the link from your verification email in this browser to
+                  finish. If it has expired or never arrived, send yourself a
+                  fresh one.
                 </p>
                 <Button
                   type="button"

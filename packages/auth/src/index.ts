@@ -5,9 +5,11 @@ import type { PrismaClient } from "@backend-uptime/db";
 import { enqueueEmail, type EmailQueue } from "@backend-uptime/notifications";
 import { CLIENT_IP_HEADER, type AuditEvent } from "@backend-uptime/shared";
 import type { Redis } from "ioredis";
+import { createAccountClaim } from "./account-claim.js";
 import { ac, orgAccessRoles } from "./permissions.js";
 import { createSeatEnforcementHooks, type SeatLimitGate } from "./seat-limits.js";
 
+export { createAccountClaim } from "./account-claim.js";
 export { ac, orgAccessRoles } from "./permissions.js";
 export { createSeatEnforcementHooks, enforceSeat, type SeatLimitGate } from "./seat-limits.js";
 
@@ -58,6 +60,13 @@ export function createAuth(options: CreateAuthOptions) {
       // logs sink failures with full context.
     }
   };
+
+  // A verification link only works in a browser tied to the account it names
+  // (see account-claim.ts). A claim lasts as long as a link does.
+  const accountClaim = createAccountClaim({
+    ttlSeconds: HOUR,
+    refusalUrl: new URL("/verify-email", options.webUrl).toString(),
+  });
 
   return betterAuth({
     appName: "Backend Uptime",
@@ -114,6 +123,9 @@ export function createAuth(options: CreateAuthOptions) {
       sendOnSignUp: true,
       autoSignInAfterVerification: true,
       expiresIn: HOUR,
+      // Opening the link shows who reads the mailbox, not who chose the
+      // password. Refused unless this browser is already tied to the account.
+      beforeEmailVerification: accountClaim.beforeEmailVerification,
       sendVerificationEmail: async ({ user, url }) => {
         await enqueueEmail(options.emailQueue, {
           template: "verify_email",
@@ -259,6 +271,7 @@ export function createAuth(options: CreateAuthOptions) {
         totpOptions: { digits: 6, period: 30 },
       }),
       ...(options.enableOpenApiReference ? [openAPI()] : []),
+      accountClaim.plugin,
     ],
   });
 }
