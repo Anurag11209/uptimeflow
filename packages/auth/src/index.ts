@@ -7,11 +7,13 @@ import { CLIENT_IP_HEADER, type AuditEvent } from "@backend-uptime/shared";
 import type { Redis } from "ioredis";
 import { createAccountClaim } from "./account-claim.js";
 import { ac, orgAccessRoles } from "./permissions.js";
+import { roleCeilingHook } from "./role-ceiling.js";
 import { createSeatEnforcementHooks, type SeatLimitGate } from "./seat-limits.js";
 import { createSecondaryStorage } from "./secondary-storage.js";
 
 export { createAccountClaim } from "./account-claim.js";
 export { ac, orgAccessRoles } from "./permissions.js";
+export { roleCeilingHook, roleCeilingViolation } from "./role-ceiling.js";
 export { createSeatEnforcementHooks, enforceSeat, type SeatLimitGate } from "./seat-limits.js";
 export { createSecondaryStorage, type SecondaryStorage } from "./secondary-storage.js";
 
@@ -202,6 +204,10 @@ export function createAuth(options: CreateAuthOptions) {
         },
       },
     },
+
+    // Who may hand out which role. Better Auth checks the permission
+    // (`member:update`, `invitation:create`) but not the role being granted.
+    hooks: { before: roleCeilingHook },
 
     plugins: [
       organization({
