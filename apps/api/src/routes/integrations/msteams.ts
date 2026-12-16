@@ -21,23 +21,46 @@ export interface MsTeamsIntegrationSummary {
   updatedAt: Date;
 }
 
+/** Microsoft domains whose subdomains host Teams Workflows (Power Automate) triggers. */
+const WORKFLOW_DOMAINS = ["logic.azure.com", "powerplatform.com"];
+/** Home of the retired Office 365 connector: outlook.office.com, <tenant>.webhook.office.com. */
+const LEGACY_CONNECTOR_DOMAIN = "office.com";
+
+const isSubdomainOf = (host: string, domain: string): boolean => host.endsWith(`.${domain}`);
+
 /**
- * Accepts both Teams webhook shapes:
+ * Whether `raw` is a Microsoft Teams webhook URL. Accepts both shapes:
  *  - Workflows / Power Automate HTTP trigger (the supported path today), which
  *    is hosted on *.logic.azure.com or *.powerplatform.com;
  *  - the retired Office 365 connector (outlook.office.com/webhook/...), so
  *    tenants that have not finished migrating are not locked out.
+ *
+ * The decision is made on the parsed host, at a label boundary. Matching the
+ * text of the URL is not enough: "evilpowerplatform.com" ends with the same
+ * letters as "powerplatform.com" and anyone can register it.
  */
+export function isMsTeamsWebhookUrl(raw: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  // https on the default port, no embedded credentials.
+  if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "") return false;
+
+  const host = url.hostname;
+  if (WORKFLOW_DOMAINS.some((domain) => isSubdomainOf(host, domain))) return true;
+  return isSubdomainOf(host, LEGACY_CONNECTOR_DOMAIN) && url.pathname.toLowerCase().startsWith("/webhook");
+}
+
 const webhookUrlSchema = z
   .string()
   .trim()
   .url()
   .max(2048)
   .refine(
-    (u) =>
-      /^https:\/\/[a-z0-9-]+\.logic\.azure\.com(?::\d+)?\//i.test(u) ||
-      /^https:\/\/[a-z0-9.-]*powerplatform\.com\//i.test(u) ||
-      /^https:\/\/[a-z0-9.-]*(?:outlook\.office|office)\.com\/webhook/i.test(u),
+    isMsTeamsWebhookUrl,
     "Must be a Microsoft Teams webhook URL (Workflows/Power Automate, or a legacy Office 365 connector).",
   );
 
