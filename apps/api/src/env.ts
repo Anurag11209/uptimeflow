@@ -2,6 +2,45 @@ import { z } from "zod";
 
 const booleanString = z.enum(["true", "false"]).transform((value) => value === "true");
 
+/**
+ * Terraform seeds every externally managed secret with the literal `CHANGE_ME`
+ * so the ECS task definition can reference the secret before an operator has
+ * stored the real value (infra/terraform/modules/secrets/main.tf). It is a
+ * marker, not a credential — and reading it as one is dangerous: a Stripe
+ * webhook "signed" with a known string verifies, so anyone could forge billing
+ * events.
+ */
+export function isPlaceholderSecret(value: string): boolean {
+  return /^change[-_ ]?me$/i.test(value.trim());
+}
+
+/** Variables an operator populates out-of-band; a placeholder means "not set". */
+export const EXTERNAL_SECRET_KEYS = [
+  "GITHUB_CLIENT_ID",
+  "GITHUB_CLIENT_SECRET",
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+  "STRIPE_SECRET_KEY",
+  "STRIPE_PUBLISHABLE_KEY",
+  "STRIPE_WEBHOOK_SECRET",
+] as const;
+
+/**
+ * An optional externally managed secret. Empty and still-placeholder values
+ * are read as absent, so the feature the secret configures stays off instead
+ * of running on a value everyone knows.
+ */
+const externalSecret = z.preprocess(
+  (value) =>
+    typeof value === "string" && (value.trim() === "" || isPlaceholderSecret(value))
+      ? undefined
+      : value,
+  z.string().min(1).optional(),
+);
+
+/** Stripe signing secrets are `whsec_` followed by a long random string. */
+const STRIPE_WEBHOOK_SECRET_SHAPE = /^whsec_\S{16,}$/;
+
 const schema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -21,10 +60,10 @@ const schema = z
     /** Bearer token protecting GET /metrics in production. */
     METRICS_TOKEN: z.string().min(16).optional(),
 
-    GITHUB_CLIENT_ID: z.string().optional(),
-    GITHUB_CLIENT_SECRET: z.string().optional(),
-    GOOGLE_CLIENT_ID: z.string().optional(),
-    GOOGLE_CLIENT_SECRET: z.string().optional(),
+    GITHUB_CLIENT_ID: externalSecret,
+    GITHUB_CLIENT_SECRET: externalSecret,
+    GOOGLE_CLIENT_ID: externalSecret,
+    GOOGLE_CLIENT_SECRET: externalSecret,
 
     EMAIL_PROVIDER: z.enum(["smtp", "resend", "ses"]).default("smtp"),
     EMAIL_FROM: z.string().default("Backend Uptime <noreply@backenduptime.local>"),
@@ -40,9 +79,9 @@ const schema = z
     // Stripe billing. Optional so the app boots without billing configured
     // (local dev, CI, self-hosters who don't charge). When the secret key is
     // present the webhook secret must be too — see superRefine below.
-    STRIPE_SECRET_KEY: z.string().min(1).optional(),
-    STRIPE_PUBLISHABLE_KEY: z.string().min(1).optional(),
-    STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),
+    STRIPE_SECRET_KEY: externalSecret,
+    STRIPE_PUBLISHABLE_KEY: externalSecret,
+    STRIPE_WEBHOOK_SECRET: externalSecret,
 
     // Custom domains (Phase 11): the edge hostname customers CNAME their
     // status-page domain to. SSL is issued at that edge (Caddy on-demand TLS).
@@ -50,6 +89,15 @@ const schema = z
 
     RATE_LIMIT_POINTS: z.coerce.number().int().min(1).default(120),
     RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
+
+    // How many reverse proxies between the internet and this process append
+    // the address they saw to X-Forwarded-For: 1 behind the load balancer, 2
+    // with a CDN in front of it, 0 when clients connect directly. The client
+    // address is read that many hops back and nothing further left is
+    // believed — rate limits and audit logs are keyed on it. Too high and a
+    // client can choose its own address; too low and every client shares the
+    // proxy's. Unset: 1 in production, 0 otherwise.
+    TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(8).optional(),
 
     ENABLE_OPENAPI_REFERENCE: booleanString.optional(),
 
@@ -92,6 +140,17 @@ const schema = z
         message: "Required when STRIPE_SECRET_KEY is set — webhooks can't be verified without it.",
       });
     }
+    // The webhook secret is the only credential on an unauthenticated route.
+    // Refuse anything that is not shaped like a Stripe signing secret rather
+    // than verify events against a guessable value.
+    if (env.STRIPE_WEBHOOK_SECRET && !STRIPE_WEBHOOK_SECRET_SHAPE.test(env.STRIPE_WEBHOOK_SECRET)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["STRIPE_WEBHOOK_SECRET"],
+        message:
+          "Must be a Stripe webhook signing secret (whsec_…). Copy it from the Stripe dashboard endpoint or `stripe listen`.",
+      });
+    }
   });
 
 export type Env = z.infer<typeof schema> & {
@@ -100,7 +159,22 @@ export type Env = z.infer<typeof schema> & {
   enableOpenApiReference: boolean;
   /** True when Stripe billing is fully configured (secret + webhook secret). */
   billingEnabled: boolean;
+  /**
+   * Names of external secrets that still hold the `CHANGE_ME` placeholder and
+   * were therefore ignored. Logged at startup so an operator can see why a
+   * feature is off.
+   */
+  ignoredPlaceholderSecrets: string[];
+  /** Resolved TRUSTED_PROXY_HOPS — Express's `trust proxy` hop count. */
+  trustedProxyHops: number;
 };
+
+/** TRUSTED_PROXY_HOPS when set; otherwise one hop (the load balancer) in production. */
+export function resolveTrustedProxyHops(
+  env: Pick<z.infer<typeof schema>, "TRUSTED_PROXY_HOPS" | "NODE_ENV">,
+): number {
+  return env.TRUSTED_PROXY_HOPS ?? (env.NODE_ENV === "production" ? 1 : 0);
+}
 
 export function parseEnv(source: NodeJS.ProcessEnv): Env {
   const result = schema.safeParse(source);
@@ -120,5 +194,10 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
     isProduction: env.NODE_ENV === "production",
     enableOpenApiReference: env.ENABLE_OPENAPI_REFERENCE ?? env.NODE_ENV !== "production",
     billingEnabled: Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
+    ignoredPlaceholderSecrets: EXTERNAL_SECRET_KEYS.filter((key) => {
+      const raw = source[key];
+      return typeof raw === "string" && isPlaceholderSecret(raw);
+    }),
+    trustedProxyHops: resolveTrustedProxyHops(env),
   };
 }

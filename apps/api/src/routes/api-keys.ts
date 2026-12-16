@@ -1,6 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
-import { isValidScope } from "@backend-uptime/shared";
+import {
+  AppError,
+  isValidScope,
+  roleCanGrantScope,
+  scopesCanGrantScope,
+} from "@backend-uptime/shared";
 import type { PrismaClient } from "@backend-uptime/db";
 import { orgContext } from "../middleware/org-context.js";
 import { requirePermission } from "../middleware/require-permission.js";
@@ -47,9 +52,28 @@ export function apiKeysRouter(deps: ApiKeysRouterDeps): Router {
     async (req, res) => {
       const body = getValidated<CreateApiKeyInput>(req, "body");
       const ctx = req.orgContext!;
+      const principal = ctx.principal;
+
+      // Scope ceiling: a key may never carry authority its creator lacks.
+      // `apiKey:create` alone must not let a developer (or a narrowly scoped
+      // key) mint "*" and then act as an owner — billing, organization
+      // settings, members, audit logs — through the API.
+      const denied = body.scopes.filter((scope) =>
+        principal.type === "session"
+          ? !roleCanGrantScope(principal.role, scope)
+          : !scopesCanGrantScope(principal.scopes, scope),
+      );
+      if (denied.length > 0) {
+        const subject =
+          principal.type === "session" ? `Your role (${principal.role})` : "This API key";
+        throw AppError.forbidden(
+          `${subject} cannot grant scopes it does not hold: ${denied.join(", ")}.`,
+        );
+      }
+
       // Attribute creation to the human when a session created it; API keys
       // minting keys are recorded with no human actor.
-      const createdById = ctx.principal.type === "session" ? ctx.principal.userId : null;
+      const createdById = principal.type === "session" ? principal.userId : null;
 
       const created = await deps.apiKeys.create({
         organizationId: ctx.organizationId,

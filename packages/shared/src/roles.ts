@@ -159,3 +159,65 @@ export function isValidScope(scope: string): boolean {
   const actions = permissionStatements[resource as Resource] as readonly string[];
   return actions.includes(action);
 }
+
+// ─────────────────── Granting scopes to a new API key ───────────────────
+//
+// A key must never carry authority its creator lacks: otherwise any principal
+// allowed to create keys could mint one with "*" and act as an owner (billing,
+// organization settings, members, audit logs) through the API. The helpers
+// below answer "may this principal hand out this scope?" for both kinds of
+// principal, and are shared by the API (enforcement) and the web app (so the
+// form only offers scopes the server will accept).
+
+/** One concrete permission, e.g. { resource: "monitor", action: "read" }. */
+export interface ScopePermission {
+  resource: Resource;
+  action: string;
+}
+
+/**
+ * Every concrete permission a scope string grants. Wildcards are expanded
+ * against the permission matrix; an invalid scope expands to nothing.
+ */
+export function expandScope(scope: string): ScopePermission[] {
+  if (!isValidScope(scope)) return [];
+  const all = Object.entries(permissionStatements) as [Resource, readonly string[]][];
+  if (scope === "*") {
+    return all.flatMap(([resource, actions]) => actions.map((action) => ({ resource, action })));
+  }
+  const [resource, action] = scope.split(":") as [Resource, string];
+  const actions = permissionStatements[resource] as readonly string[];
+  return (action === "*" ? actions : [action]).map((a) => ({ resource, action: a }));
+}
+
+function roleAllows(role: string, resource: Resource, action: string): boolean {
+  if (!isOrgRole(role)) return false;
+  const granted = rolePermissions[role][resource] as readonly string[] | undefined;
+  return granted?.includes(action) ?? false;
+}
+
+/**
+ * Whether a member holding `role` may grant `scope` to an API key: the role
+ * must itself hold every permission the scope expands to. So "*" is grantable
+ * only by a role with every permission, and "<resource>:*" only by a role with
+ * every action on that resource.
+ */
+export function roleCanGrantScope(role: string, scope: string): boolean {
+  const permissions = expandScope(scope);
+  return (
+    permissions.length > 0 &&
+    permissions.every(({ resource, action }) => roleAllows(role, resource, action))
+  );
+}
+
+/**
+ * Whether an API key holding `holderScopes` may grant `scope` to another key:
+ * the new scope must be fully covered by the minting key's own scopes.
+ */
+export function scopesCanGrantScope(holderScopes: readonly string[], scope: string): boolean {
+  const permissions = expandScope(scope);
+  return (
+    permissions.length > 0 &&
+    permissions.every(({ resource, action }) => scopeAllows(holderScopes, resource, action))
+  );
+}
