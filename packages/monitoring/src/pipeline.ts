@@ -105,13 +105,28 @@ export function toSnapshot(row: MonitorRow): MonitorSnapshot {
   };
 }
 
-async function isInMaintenance(prisma: PrismaClient, monitorId: string, now: Date): Promise<boolean> {
+/**
+ * True while an alert-suppressing maintenance window covers the monitor.
+ *
+ * Suppression is the one switch that turns a real outage into silence, so only
+ * a window somebody can still see may throw it. A deleted window (`deletedAt`,
+ * a soft delete) is gone from the API and the dashboard: if it kept counting,
+ * alerts would stay off with nothing on screen to explain or end it. The
+ * window must also belong to the monitor's own organization.
+ */
+async function isInMaintenance(
+  prisma: PrismaClient,
+  monitor: Pick<MonitorSnapshot, "id" | "organizationId">,
+  now: Date,
+): Promise<boolean> {
   const window = await prisma.maintenanceWindow.findFirst({
     where: {
+      organizationId: monitor.organizationId,
+      deletedAt: null,
       suppressAlerts: true,
       startsAt: { lte: now },
       endsAt: { gte: now },
-      monitors: { some: { id: monitorId } },
+      monitors: { some: { id: monitor.id } },
     },
     select: { id: true },
   });
@@ -268,7 +283,7 @@ export async function processCheckResult(
   const success = isSuccessStatus(status);
   const failure = !success;
 
-  const inMaintenance = await isInMaintenance(prisma, monitor.id, now);
+  const inMaintenance = await isInMaintenance(prisma, monitor, now);
 
   const decision = transition({
     current: monitor.health,
