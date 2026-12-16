@@ -9,7 +9,7 @@ import type {
   StatusPageVisibility,
   SubscriberStatus,
 } from "@backend-uptime/db";
-import { buildPage, type Page } from "@backend-uptime/shared";
+import { AppError, buildPage, type Page } from "@backend-uptime/shared";
 import { afterCursorDesc, parseCursor } from "./cursor.js";
 import type { AuditLogService } from "./audit-log.service.js";
 import type { PlanLimitsService } from "./plan-limits.service.js";
@@ -318,7 +318,31 @@ const HEALTH_TO_STATUS: Partial<Record<MonitorHealth, ComponentStatus>> = {
   MAINTENANCE: "UNDER_MAINTENANCE",
 };
 
+/** What a component reads from the monitor that drives it. */
+const MONITOR_LINK_SELECT = {
+  health: true,
+  organizationId: true,
+} satisfies Prisma.MonitorSelect;
+
+type MonitorLink = Prisma.MonitorGetPayload<{ select: typeof MONITOR_LINK_SELECT }>;
+
+/**
+ * The monitor driving a component — but only when it belongs to the page's own
+ * organization. Writes refuse a monitor from another organization
+ * (`assertMonitorsInOrg`); this covers rows stored before that check existed,
+ * and anything that ever slips past it. A foreign link is treated as no link,
+ * so a status page can never publish another tenant's monitor health.
+ */
+function ownMonitor(
+  pageOrganizationId: string,
+  monitor: MonitorLink | null | undefined,
+): MonitorLink | null {
+  return monitor && monitor.organizationId === pageOrganizationId ? monitor : null;
+}
+
 const PAGE_SELECT = {
+  // Never serialized: only used to check a component's monitor link (ownMonitor).
+  organizationId: true,
   name: true,
   slug: true,
   description: true,
@@ -333,7 +357,7 @@ const PAGE_SELECT = {
       groupName: true,
       status: true,
       showUptime: true,
-      monitor: { select: { health: true } },
+      monitor: { select: MONITOR_LINK_SELECT },
     },
   },
   incidents: {
@@ -423,8 +447,12 @@ function toBranding(value: unknown): StatusPageBranding | null {
   return value as StatusPageBranding;
 }
 
-function componentStatus(row: PageRow["components"][number]): ComponentStatus {
-  const derived = row.monitor ? HEALTH_TO_STATUS[row.monitor.health] : undefined;
+function componentStatus(
+  pageOrganizationId: string,
+  row: PageRow["components"][number],
+): ComponentStatus {
+  const monitor = ownMonitor(pageOrganizationId, row.monitor);
+  const derived = monitor ? HEALTH_TO_STATUS[monitor.health] : undefined;
   return derived ?? row.status;
 }
 
@@ -472,7 +500,7 @@ function toPublicPage(row: PageRow): PublicStatusPage {
     name: c.name,
     description: c.description,
     groupName: c.groupName,
-    status: componentStatus(c),
+    status: componentStatus(row.organizationId, c),
     showUptime: c.showUptime,
   }));
 
@@ -535,6 +563,33 @@ export function createStatusPageService(deps: {
     return Boolean(row);
   }
 
+  /**
+   * A component may only be driven by a monitor of the page's own
+   * organization. The public page shows that monitor's live health and daily
+   * uptime, so accepting any id would let one tenant publish another's.
+   *
+   * A monitor that does not exist and one that belongs to someone else get the
+   * same answer, so this cannot be used to test whether an id is real.
+   */
+  async function assertMonitorsInOrg(
+    organizationId: string,
+    monitorIds: (string | null | undefined)[],
+  ): Promise<void> {
+    const ids = [...new Set(monitorIds.filter((id): id is string => Boolean(id)))];
+    if (ids.length === 0) return;
+    const owned = await prisma.monitor.count({
+      where: { id: { in: ids }, organizationId, deletedAt: null },
+    });
+    if (owned !== ids.length) {
+      throw new AppError(
+        "validation_failed",
+        ids.length === 1
+          ? "Monitor not found in this organization."
+          : "One or more monitors were not found in this organization.",
+      );
+    }
+  }
+
   /** Resolve a public (non-private, non-deleted) page id by slug. */
   async function publicPageBySlug(
     slug: string,
@@ -557,7 +612,7 @@ export function createStatusPageService(deps: {
         take: query.limit + 1,
         select: {
           ...SUMMARY_SELECT,
-          components: { select: { status: true, monitor: { select: { health: true } } } },
+          components: { select: { status: true, monitor: { select: MONITOR_LINK_SELECT } } },
         },
       });
 
@@ -574,7 +629,8 @@ export function createStatusPageService(deps: {
 
       const items: StatusPageListItem[] = rows.map((row) => {
         const overall = row.components.reduce<ComponentStatus>((worst, c) => {
-          const s = c.monitor ? HEALTH_TO_STATUS[c.monitor.health] ?? c.status : c.status;
+          const monitor = ownMonitor(organizationId, c.monitor);
+          const s = monitor ? HEALTH_TO_STATUS[monitor.health] ?? c.status : c.status;
           return STATUS_SEVERITY[s] > STATUS_SEVERITY[worst] ? s : worst;
         }, "OPERATIONAL");
         return {
@@ -598,6 +654,7 @@ export function createStatusPageService(deps: {
     async create(organizationId, input, actor) {
       // Plan gate — reject before touching the DB, so nothing is half-created.
       await planLimits.assertWithinLimit(organizationId, "statusPage");
+      await assertMonitorsInOrg(organizationId, (input.components ?? []).map((c) => c.monitorId));
 
       const row = await prisma.statusPage.create({
         data: {
@@ -708,6 +765,7 @@ export function createStatusPageService(deps: {
 
     async createComponent(organizationId, pageId, input, actor) {
       if (!(await pageInOrg(organizationId, pageId))) return null;
+      await assertMonitorsInOrg(organizationId, [input.monitorId]);
       // New components fall to the bottom unless an explicit position is given.
       const last = await prisma.statusPageComponent.aggregate({
         where: { statusPageId: pageId },
@@ -747,6 +805,7 @@ export function createStatusPageService(deps: {
         select: { id: true },
       });
       if (!existing) return null;
+      await assertMonitorsInOrg(organizationId, [input.monitorId]);
 
       const data: Prisma.StatusPageComponentUpdateInput = {};
       if (input.name !== undefined) data.name = input.name;
@@ -1002,6 +1061,7 @@ export function createStatusPageService(deps: {
       const row = await prisma.statusPage.findFirst({
         where: { slug, deletedAt: null, visibility: { in: ["PUBLIC", "UNLISTED"] } },
         select: {
+          organizationId: true,
           components: {
             where: { showUptime: true, monitorId: { not: null } },
             orderBy: [{ position: "asc" }, { createdAt: "asc" }],
@@ -1017,7 +1077,13 @@ export function createStatusPageService(deps: {
       // Aggregate daily stats across all regions per (monitor, day).
       const stats = monitorIds.length
         ? await prisma.monitorDailyStat.findMany({
-            where: { monitorId: { in: monitorIds }, day: { gte: since } },
+            // Scoped to the page's organization as well as the monitor ids:
+            // a component must never surface another tenant's uptime.
+            where: {
+              monitorId: { in: monitorIds },
+              organizationId: row.organizationId,
+              day: { gte: since },
+            },
             select: { monitorId: true, day: true, upChecks: true, totalChecks: true },
           })
         : [];
