@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { API_ORIGIN, APP_HOST, HOST_RESOLVER_RULES } from "./e2e/support/split-host-hosts";
 
 /**
  * Browser tests. Not part of `pnpm test`, but CI does run them.
@@ -25,7 +26,12 @@ export default defineConfig({
   // A spec that cannot run must fail the job, not be quietly skipped.
   forbidOnly: !!process.env.CI,
   retries: 0,
-  use: { baseURL: "http://127.0.0.1:3100" },
+  use: {
+    baseURL: "http://127.0.0.1:3100",
+    // The split-host spec's app and API hostnames resolve to this machine, in
+    // every spec — so none of them can ever look those names up for real.
+    launchOptions: { args: [`--host-resolver-rules=${HOST_RESOLVER_RULES}`] },
+  },
   webServer: {
     // The runtime that actually ships. apps/web/Dockerfile runs
     // `node apps/web/server.js` out of Next's standalone bundle, not
@@ -44,8 +50,12 @@ export default defineConfig({
     url: "http://127.0.0.1:3100/sign-up",
     reuseExistingServer: !process.env.CI,
     timeout: 300_000,
+    // The API on its own hostname, as deployed (e2e/support/split-host-hosts.ts).
+    // The other specs stub the API by path, so its origin does not matter to
+    // them. Must match the CI build step's env in .github/workflows/ci.yml.
     env: {
-      NEXT_PUBLIC_API_URL: "http://localhost:4000",
+      NEXT_PUBLIC_API_URL: API_ORIGIN,
+      NEXT_PUBLIC_APP_HOSTNAMES: APP_HOST,
       NODE_ENV: "production",
       PORT: "3100",
     },

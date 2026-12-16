@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -10,13 +10,38 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
 import { authClient } from "@/lib/auth-client";
+import {
+  SIGN_IN_NOTICES,
+  markDashboardHandoff,
+  noticeOnArrival,
+  parseSignInReason,
+  reasonForMissingSession,
+  takeDashboardHandoff,
+  type SignInNotice,
+} from "@/lib/session-handoff";
+
+const UNREACHABLE = "We could not reach the server. Check your connection, then try again.";
 
 export default function SignInPage() {
-  const router = useRouter();
+  const searchParams = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+
+  // Why this page is being shown again, if it is: set by the dashboard when it
+  // could not use a session, or by this page when its own check after signing
+  // in failed. See lib/session-handoff.ts.
+  const [notice, setNotice] = useState<SignInNotice | null>(null);
+  const arrivalReason = parseSignInReason(searchParams.get("reason"));
+  // Read once per mount, in an effect: the marker lives in sessionStorage,
+  // which the server render cannot see. Kept in a ref so React's development
+  // double-run of effects cannot read it twice and lose it on the second read.
+  const cameBack = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (cameBack.current === null) cameBack.current = takeDashboardHandoff();
+    setNotice(noticeOnArrival(arrivalReason, cameBack.current));
+  }, [arrivalReason]);
 
   // Shown after a sign-in rejected for an unverified address. Kept separate
   // from `error` because this state is not a dead end any more — it carries its
@@ -28,19 +53,28 @@ export default function SignInPage() {
   // Set when a submission landed on /sign-in/unsupported, i.e. the form was
   // submitted before this handler existed. Read during the server render too,
   // so the explanation is in the HTML for a reader with no JavaScript at all.
-  const bouncedWithoutJs = useSearchParams().get("js") === "required";
+  const bouncedWithoutJs = searchParams.get("js") === "required";
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
+    setNotice(null);
     setUnverified(false);
     setResendError(null);
     setPending(true);
 
-    const { error: signInError } = await authClient.signIn.email({
-      email,
-      password,
-    });
+    // The auth client throws, rather than returning an error, when a request
+    // never completes (API unreachable, connection dropped). Uncaught, that
+    // left the button spinning for good.
+    let signInResult: Awaited<ReturnType<typeof authClient.signIn.email>>;
+    try {
+      signInResult = await authClient.signIn.email({ email, password });
+    } catch {
+      setPending(false);
+      setError(UNREACHABLE);
+      return;
+    }
+    const { data: signedIn, error: signInError } = signInResult;
 
     if (signInError) {
       setPending(false);
@@ -56,10 +90,38 @@ export default function SignInPage() {
       return;
     }
 
-    // Accounts with TOTP enabled never reach here — the twoFactorClient
-    // plugin redirects to /two-factor instead.
-    router.push("/dashboard");
-    router.refresh();
+    // Accounts with TOTP enabled: the twoFactorClient plugin has already begun
+    // navigating to /two-factor, and there is no session until the code is
+    // entered. Leave the button busy until that page loads.
+    if (signedIn && "twoFactorRedirect" in signedIn && signedIn.twoFactorRedirect) return;
+
+    // Ask the API for the session exactly as the dashboard will: a credentialed
+    // request from this page to the API host, which owns the cookie. If that
+    // fails here, opening the dashboard would only bounce back, so say why now.
+    try {
+      const { data: session, error: sessionError } = await authClient.getSession();
+      if (!session) {
+        setPending(false);
+        setNotice(
+          reasonForMissingSession(sessionError) === "session-unavailable"
+            ? "session-unavailable"
+            : "session-not-kept",
+        );
+        return;
+      }
+    } catch {
+      setPending(false);
+      setNotice("session-unavailable");
+      return;
+    }
+
+    // A full page load rather than router.push: if anything sends the browser
+    // back to /sign-in, it arrives as a fresh page that finds this marker and
+    // explains, instead of this component staying mounted with its button
+    // still spinning — which is what a client-side redirect back to the same
+    // route did.
+    markDashboardHandoff();
+    window.location.assign("/dashboard");
   }
 
   async function onResendVerification() {
@@ -127,6 +189,12 @@ export default function SignInPage() {
         noValidate
       >
         {error ? <Alert tone="error">{error}</Alert> : null}
+
+        {notice ? (
+          <Alert tone={SIGN_IN_NOTICES[notice].tone} data-testid="sign-in-notice">
+            {SIGN_IN_NOTICES[notice].text}
+          </Alert>
+        ) : null}
 
         {bouncedWithoutJs ? (
           <Alert tone="error">

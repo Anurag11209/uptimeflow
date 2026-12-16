@@ -8,8 +8,10 @@ import { seeOther } from "@/lib/no-js-fallback";
  * `currentPassword` and `newPassword` — two live credentials for an account
  * that is already signed in.
  *
- * Reached only with a session cookie: middleware.ts redirects signed-out
- * traffic under /dashboard to /sign-in before this runs.
+ * Reachable signed out too — this server never sees the session, which lives
+ * on the API host (see middleware.ts). That is harmless: nothing here reads the
+ * request, and the fixed page it redirects to sends a visitor without a session
+ * on to /sign-in.
  */
 export async function POST(): Promise<NextResponse> {
   return seeOther("/dashboard/settings/profile?js=required");

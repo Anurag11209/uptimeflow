@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 /**
  * The three password confirmations on the settings pages: change-password on
@@ -35,19 +35,11 @@ const USER = {
 };
 
 /**
- * middleware.ts gates /dashboard on the mere presence of a session cookie, so a
- * placeholder is enough to be let through to the page; the page itself believes
- * the stubbed get-session response.
+ * The dashboard asks the API for the session (the web host never sees the
+ * session cookie — see middleware.ts), so the stubbed get-session response is
+ * all it takes to be signed in.
  */
-async function signedIn(context: BrowserContext, page: Page, twoFactorEnabled: boolean) {
-  await context.addCookies([
-    {
-      name: "better-auth.session_token",
-      value: "e2e-placeholder-not-a-real-session",
-      domain: "127.0.0.1",
-      path: "/",
-    },
-  ]);
+async function signedIn(page: Page, twoFactorEnabled: boolean) {
   await page.route(/\/api\/auth\/get-session/, (route) =>
     route.fulfill({
       status: 200,
@@ -122,10 +114,9 @@ function expectBounced(page: Page) {
 }
 
 test("profile change-password: an unhydrated submit posts instead of leaking", async ({
-  context,
   page,
 }) => {
-  await signedIn(context, page, false);
+  await signedIn(page, false);
   await page.goto("/dashboard/settings/profile", { waitUntil: "networkidle" });
   await page.waitForSelector("#current-password");
 
@@ -144,10 +135,9 @@ test("profile change-password: an unhydrated submit posts instead of leaking", a
 });
 
 test("security, enabling 2FA: an unhydrated submit posts instead of leaking", async ({
-  context,
   page,
 }) => {
-  await signedIn(context, page, false);
+  await signedIn(page, false);
   await page.goto("/dashboard/settings/security", { waitUntil: "networkidle" });
   await page.getByRole("button", { name: /Enable 2FA/i }).click();
   await page.waitForSelector("#enable-password");
@@ -165,10 +155,9 @@ test("security, enabling 2FA: an unhydrated submit posts instead of leaking", as
 });
 
 test("security, disabling 2FA: an unhydrated submit posts instead of leaking", async ({
-  context,
   page,
 }) => {
-  await signedIn(context, page, true);
+  await signedIn(page, true);
   await page.goto("/dashboard/settings/security", { waitUntil: "networkidle" });
   await page.getByRole("button", { name: /Disable 2FA/i }).click();
   await page.waitForSelector("#disable-password");
@@ -186,10 +175,9 @@ test("security, disabling 2FA: an unhydrated submit posts instead of leaking", a
 });
 
 test("with JavaScript, the change-password form never touches the fallback", async ({
-  context,
   page,
 }) => {
-  await signedIn(context, page, false);
+  await signedIn(page, false);
   const changePosts: string[] = [];
   await page.route(/\/api\/auth\/change-password/, (route) => {
     changePosts.push(route.request().url());

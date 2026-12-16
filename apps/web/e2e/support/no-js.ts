@@ -1,4 +1,4 @@
-import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 /**
  * Shared no-JS fallback harness.
@@ -36,8 +36,8 @@ export const ORG = {
 };
 
 /**
- * middleware.ts gates /dashboard on cookie presence only, so a placeholder
- * cookie is enough to be let through; everything the page then believes comes
+ * The dashboard asks the API for the session (the web host never sees the
+ * session cookie — see middleware.ts), so everything the page believes comes
  * from these stubs.
  *
  * The settings pages read the API at /v1/*, NOT /api/*, and the organization
@@ -46,16 +46,7 @@ export const ORG = {
  * A stub that only answered /api/ left both pages on their loading skeleton,
  * which looks exactly like a passing no-op.
  */
-export async function signedIn(context: BrowserContext, page: Page) {
-  await context.addCookies([
-    {
-      name: "better-auth.session_token",
-      value: "e2e-placeholder-not-a-real-session",
-      domain: "127.0.0.1",
-      path: "/",
-    },
-  ]);
-
+export async function signedIn(page: Page) {
   const json = (body: unknown) => ({
     status: 200,
     contentType: "application/json",

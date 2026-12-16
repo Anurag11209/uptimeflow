@@ -150,12 +150,18 @@ jobs:
 
       # The same production build the deploy image runs. playwright.config.ts
       # detects CI and only starts the server, rather than building again.
+      #
+      # The app and the API on different hostnames, as deployed: the
+      # split-host spec signs in across them, and the other specs stub the API
+      # by path. Keep in step with apps/web/e2e/support/split-host-hosts.ts; the
+      # spec checks the build and fails with an explanation if they drift.
       - name: Build (production)
         run: pnpm build
         env:
-          NEXT_PUBLIC_API_URL: http://localhost:4000
+          NEXT_PUBLIC_API_URL: https://api.staging.example.com:4443
+          NEXT_PUBLIC_APP_HOSTNAMES: app.staging.example.com
 
-      - name: Browser regressions (every no-JS form fallback)
+      - name: Browser regressions (no-JS form fallbacks, split-host sign-in)
         run: pnpm --filter @backend-uptime/web test:e2e
 
       - name: Upload failure artifacts

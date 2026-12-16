@@ -76,9 +76,8 @@ function expectNothingInUrls(
 
 test("new monitor: an unhydrated submit posts instead of discarding the form", async ({
   page,
-  context,
 }) => {
-  await signedIn(context, page);
+  await signedIn(page);
   const seen = watch(page);
 
   await page.goto("/dashboard/monitors/new");
@@ -91,9 +90,8 @@ test("new monitor: an unhydrated submit posts instead of discarding the form", a
 
 test("create organization: an unhydrated submit posts instead of discarding the form", async ({
   page,
-  context,
 }) => {
-  await signedIn(context, page);
+  await signedIn(page);
   const seen = watch(page);
 
   await page.goto("/create-organization");
@@ -106,9 +104,8 @@ test("create organization: an unhydrated submit posts instead of discarding the 
 
 test("incident comment: the fallback returns to that incident, not to a list", async ({
   page,
-  context,
 }) => {
-  await signedIn(context, page);
+  await signedIn(page);
   await page.route(new RegExp(`/v1/organizations/${ORG_ID}/incidents/${INCIDENT_ID}$`), (route) =>
     route.fulfill({
       status: 200,
@@ -135,10 +132,10 @@ test("incident comment: the fallback returns to that incident, not to a list", a
   expect(page.url()).toContain(INCIDENT_ID);
 });
 
-test("the shared monitor form still submits normally once hydrated", async ({ page, context }) => {
+test("the shared monitor form still submits normally once hydrated", async ({ page }) => {
   // The fallback action is passed in as a prop, so a wrong prop would break the
   // real submit on both host pages at once.
-  await signedIn(context, page);
+  await signedIn(page);
   const posts: string[] = [];
   page.on("request", (r) => {
     if (r.method() === "POST") posts.push(r.url());
@@ -174,8 +171,8 @@ test("the shared monitor form still submits normally once hydrated", async ({ pa
  * their infrastructure, and it landed in the address bar, the history and every
  * access log on the way.
  */
-test("custom domain: the hostname does not reach the URL", async ({ page, context }) => {
-  await signedIn(context, page);
+test("custom domain: the hostname does not reach the URL", async ({ page }) => {
+  await signedIn(page);
   const seen = watch(page);
 
   await page.goto("/dashboard/settings/domains");
