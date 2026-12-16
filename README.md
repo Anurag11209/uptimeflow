@@ -91,7 +91,7 @@ since local email goes to Mailpit, not a real inbox.
 | `EMAIL_PROVIDER` | `smtp` (Mailpit locally), `resend`, or `ses` (Amazon SES, production) |
 | `EMAIL_FROM`, `SMTP_URL` / `RESEND_API_KEY` | Email delivery |
 | `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `EMAIL_MAX_RETRIES` | Amazon SES (creds optional — IAM role preferred) |
-| `METRICS_TOKEN` | Bearer for `/metrics` — required in production |
+| `METRICS_TOKEN` | Bearer for the operational endpoints, `/metrics` and `/internal/*` — required in production |
 | `GITHUB_*`, `GOOGLE_*` | Optional OAuth credentials |
 | `NEXT_PUBLIC_API_URL` | API URL inlined into the web build |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Enables tracing when set |
@@ -103,7 +103,8 @@ SMTP). Verify the sending domain (`uptimeflow.in`) in SES `us-east-1`, set
 `EMAIL_PROVIDER=ses` and `EMAIL_FROM=alerts@uptimeflow.in`, and grant the worker
 `ses:SendEmail` + `ses:GetAccount` (IAM role preferred over static keys). All
 transactional, alert, incident, escalation, and status-page emails flow through
-the same queue → worker → `SesEmailProvider`. Health: `GET /internal/email/health`.
+the same queue → worker → `SesEmailProvider`. Health: `GET /internal/email/health`
+(send `Authorization: Bearer $METRICS_TOKEN`).
 See [docs/deployment.md](docs/deployment.md#email-amazon-ses).
 
 ## Common scripts
