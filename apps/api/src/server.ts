@@ -6,6 +6,7 @@ import type { AlertEnqueuer } from "@backend-uptime/monitoring";
 import type { AuthHandler, GetSession } from "./context.js";
 import type { Env } from "./env.js";
 import { authenticate } from "./middleware/authenticate.js";
+import { trustedClientIp } from "./middleware/client-ip.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
 import { httpLogger } from "./middleware/http-logger.js";
 import { rateLimit, type RateLimiterLike } from "./middleware/rate-limit.js";
@@ -203,8 +204,13 @@ export function createServer(deps: ServerDeps): Express {
   const app = express();
 
   app.disable("x-powered-by");
-  // Cloudflare + ALB sit in front in production; req.ip must reflect the client.
-  app.set("trust proxy", true);
+  // req.ip must be the client, and must not be something the client can pick.
+  // Each proxy in front appends the address it saw to X-Forwarded-For, so the
+  // client is exactly TRUSTED_PROXY_HOPS entries from the right. `true` would
+  // read the left-most entry instead — the part the client writes itself.
+  app.set("trust proxy", deps.env.trustedProxyHops ?? 0);
+  // Hand that same address to the auth layer (and drop any spoofed copy).
+  app.use(trustedClientIp());
 
   app.use(requestId());
   app.use(httpLogger(deps.logger));

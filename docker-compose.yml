@@ -72,6 +72,9 @@ services:
       BETTER_AUTH_URL: http://localhost:4000
       WEB_URL: http://localhost:3000
       API_PORT: "4000"
+      # Published straight to the host: no proxy in front, so no forwarded
+      # header is believed. Set to the number of proxies if you add any.
+      TRUSTED_PROXY_HOPS: "0"
       CORS_ORIGINS: http://localhost:3000
       EMAIL_PROVIDER: smtp
       EMAIL_FROM: "Backend Uptime <alerts@localhost>"

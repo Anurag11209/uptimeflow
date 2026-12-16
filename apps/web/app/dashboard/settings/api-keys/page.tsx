@@ -20,9 +20,10 @@ import { formatDateTime } from "@/lib/format";
 import {
   apiKeyStatus,
   apiKeyStatusMeta,
+  canGrantFullAccess,
   EXPIRY_PRESETS,
   expiryFromPreset,
-  SCOPE_GROUPS,
+  grantableScopeGroups,
   useApiKeys,
   useCreateApiKey,
   useRevokeApiKey,
@@ -43,6 +44,10 @@ export default function ApiKeysPage() {
   const canRead = role ? hasPermission(role, "apiKey", ["read"]) : false;
   const canCreate = role ? hasPermission(role, "apiKey", ["create"]) : false;
   const canRevoke = role ? hasPermission(role, "apiKey", ["revoke"]) : false;
+  // A key can never carry authority its creator lacks (the API enforces this),
+  // so only offer the scopes this role may actually grant.
+  const scopeGroups = useMemo(() => grantableScopeGroups(role), [role]);
+  const mayGrantFullAccess = canGrantFullAccess(role);
 
   const keys = useApiKeys(orgId, canRead);
   const createKey = useCreateApiKey(orgId ?? "");
@@ -79,7 +84,7 @@ export default function ApiKeysPage() {
   }
 
   async function onCreate() {
-    const finalScopes = fullAccess ? ["*"] : scopes;
+    const finalScopes = fullAccess && mayGrantFullAccess ? ["*"] : scopes;
     if (!name.trim()) {
       setFormError("Name is required.");
       return;
@@ -264,18 +269,24 @@ export default function ApiKeysPage() {
           </div>
           <div className="flex flex-col gap-2">
             <Label>Scopes</Label>
-            <label className="flex items-center gap-2 text-sm text-text">
-              <input
-                type="checkbox"
-                checked={fullAccess}
-                onChange={(e) => setFullAccess(e.target.checked)}
-                className="size-4 rounded border-line bg-panel-2 accent-brand"
-              />
-              Full access (<span className="font-[family-name:var(--font-mono)]">*</span>)
-            </label>
-            {!fullAccess ? (
+            {mayGrantFullAccess ? (
+              <label className="flex items-center gap-2 text-sm text-text">
+                <input
+                  type="checkbox"
+                  checked={fullAccess}
+                  onChange={(e) => setFullAccess(e.target.checked)}
+                  className="size-4 rounded border-line bg-panel-2 accent-brand"
+                />
+                Full access (<span className="font-[family-name:var(--font-mono)]">*</span>)
+              </label>
+            ) : (
+              <p className="text-xs text-muted">
+                A key can only be granted permissions your role already has.
+              </p>
+            )}
+            {!(fullAccess && mayGrantFullAccess) ? (
               <div className="max-h-56 overflow-y-auto rounded-md border border-line-soft p-3">
-                {SCOPE_GROUPS.map((group) => (
+                {scopeGroups.map((group) => (
                   <div key={group.resource} className="mb-3 last:mb-0">
                     <p className="mb-1 text-xs font-medium uppercase tracking-wider text-muted">
                       {group.resource}

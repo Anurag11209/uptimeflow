@@ -10,6 +10,13 @@ import { createLogger, startTracing } from "./telemetry.js";
 const env = parseEnv(process.env);
 const logger = createLogger(env);
 
+if (env.ignoredPlaceholderSecrets.length > 0) {
+  logger.warn(
+    { secrets: env.ignoredPlaceholderSecrets },
+    "ignoring secrets that still hold the CHANGE_ME placeholder — the features they configure are disabled",
+  );
+}
+
 const stopTracing = await startTracing(env, logger);
 const { bootstrap } = await import("./bootstrap.js");
 

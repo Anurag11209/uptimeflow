@@ -328,6 +328,12 @@ variable "log_level" {
   default     = "info"
 }
 
+variable "trusted_proxy_hops" {
+  description = "Reverse proxies in front of the API that append to X-Forwarded-For. 1 = the load balancer alone. Raise to 2 only when a CDN (e.g. Cloudflare, proxied) sits in front of it AND the load balancer accepts traffic from that CDN only; otherwise a client that bypasses the CDN chooses its own address."
+  type        = number
+  default     = 1
+}
+
 # ── Observability ─────────────────────────────────────────────────────
 variable "enable_container_insights" {
   description = "Enable ECS Container Insights."

@@ -17,6 +17,13 @@ resource "aws_lb" "this" {
   drop_invalid_header_fields = true
   idle_timeout               = 60
 
+  # The API reads the client address from the right-hand end of
+  # X-Forwarded-For (TRUSTED_PROXY_HOPS), which is only the real client if the
+  # load balancer appends the address it saw. "append" is the AWS default; it
+  # is pinned here because "preserve" would hand the API a header written
+  # entirely by the client, and with it the key for every rate limit.
+  xff_header_processing_mode = "append"
+
   dynamic "access_logs" {
     for_each = var.enable_access_logs ? [1] : []
     content {

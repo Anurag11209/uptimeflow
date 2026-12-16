@@ -17,6 +17,7 @@ import type {
 // through an integration. Shared on purpose: if coverage and routing disagreed
 // about what counts as integration-backed, the badge would be wrong again.
 import { channelIntegrationRef, integrationKey } from "@backend-uptime/monitoring";
+import { SsrfError, validateHost } from "@backend-uptime/notifications";
 import { parseCursor } from "./cursor.js";
 import type { AuditLogService } from "./audit-log.service.js";
 import type { PlanLimitsService } from "./plan-limits.service.js";
@@ -584,6 +585,35 @@ function validateTargetFields(
   }
 }
 
+/**
+ * Reject targets the probes refuse to connect to anyway: loopback, private,
+ * link-local and cloud-metadata addresses. This is early feedback for the
+ * caller only — the probes enforce the same guard at connect time, which is
+ * the control that matters. Honors SSRF_ALLOW_PRIVATE_NETWORKS exactly as the
+ * probes do. Throws a string error code that the route translates to a 422.
+ */
+function assertAllowedTarget(fields: { url?: string | null; host?: string | null }): void {
+  if (fields.host) assertAllowedHost(fields.host, "HOST_NOT_ALLOWED");
+  if (fields.url) {
+    let hostname: string;
+    try {
+      hostname = new URL(fields.url).hostname;
+    } catch {
+      return; // URL shape is the route schema's job
+    }
+    assertAllowedHost(hostname, "URL_NOT_ALLOWED");
+  }
+}
+
+function assertAllowedHost(host: string, code: string): void {
+  try {
+    validateHost(host);
+  } catch (err) {
+    if (err instanceof SsrfError) throw new Error(code);
+    throw err;
+  }
+}
+
 // ─── Ownership guard helpers ──────────────────────────────────────────────────
 
 async function assertGroupOwned(
@@ -685,6 +715,7 @@ export function createMonitorService(deps: {
         host: input.host,
         port: input.port,
       });
+      assertAllowedTarget({ url: input.url, host: input.host });
 
       // Ownership guards for foreign-key-style references.
       if (input.groupId) await assertGroupOwned(prisma, input.groupId, organizationId);
@@ -770,6 +801,12 @@ export function createMonitorService(deps: {
       const port = "port" in input ? input.port : existing.port;
 
       validateTargetFields(type, { url, host, port });
+      // Only re-check a target this request changes, so an unrelated edit never
+      // fails on a row saved before the rule existed (the probe still refuses it).
+      assertAllowedTarget({
+        url: "url" in input ? input.url : undefined,
+        host: "host" in input ? input.host : undefined,
+      });
 
       if (input.groupId) await assertGroupOwned(prisma, input.groupId, organizationId);
       if (input.escalationPolicyId) {

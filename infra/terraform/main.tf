@@ -128,15 +128,16 @@ module "ecs" {
   app_secret_arns         = module.secrets.secret_arns
 
   # Non-secret runtime config.
-  better_auth_url   = local.better_auth_url
-  web_url           = local.web_url
-  cors_origins      = var.cors_origins
-  log_level         = var.log_level
-  email_from        = var.email_from
-  ses_region        = var.aws_region
-  ses_identity_arn  = module.ses.domain_identity_arn
-  audit_logs_bucket = module.s3.audit_logs_bucket_id
-  audit_logs_arn    = module.s3.audit_logs_bucket_arn
+  better_auth_url    = local.better_auth_url
+  web_url            = local.web_url
+  cors_origins       = var.cors_origins
+  log_level          = var.log_level
+  trusted_proxy_hops = var.trusted_proxy_hops
+  email_from         = var.email_from
+  ses_region         = var.aws_region
+  ses_identity_arn   = module.ses.domain_identity_arn
+  audit_logs_bucket  = module.s3.audit_logs_bucket_id
+  audit_logs_arn     = module.s3.audit_logs_bucket_arn
 
   # Ports + sizing.
   api_port           = var.api_port
