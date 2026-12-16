@@ -38,6 +38,20 @@ const externalSecret = z.preprocess(
   z.string().min(1).optional(),
 );
 
+/**
+ * An optional setting that `.env.example` ships blank (`KEY=`). dotenv and
+ * `--env-file` turn that into an empty string, which zod's `.optional()` still
+ * validates, so `KEY=` is read as unset: the default applies, or the setting
+ * stays off. Required settings are not wrapped — blank is still an error there,
+ * and so is a blank METRICS_TOKEN in production (see superRefine).
+ */
+function blankAsUnset<T extends z.ZodTypeAny>(inner: T) {
+  return z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    inner,
+  );
+}
+
 /** Stripe signing secrets are `whsec_` followed by a long random string. */
 const STRIPE_WEBHOOK_SECRET_SHAPE = /^whsec_\S{16,}$/;
 
@@ -55,10 +69,10 @@ const schema = z
     /** Public URL of the web app — trusted origin + email link target. */
     WEB_URL: z.string().url().default("http://localhost:3000"),
     /** Extra comma-separated origins allowed for CORS (previews, custom domains). */
-    CORS_ORIGINS: z.string().optional(),
+    CORS_ORIGINS: blankAsUnset(z.string().optional()),
 
     /** Bearer token protecting GET /metrics in production. */
-    METRICS_TOKEN: z.string().min(16).optional(),
+    METRICS_TOKEN: blankAsUnset(z.string().min(16).optional()),
 
     GITHUB_CLIENT_ID: externalSecret,
     GITHUB_CLIENT_SECRET: externalSecret,
@@ -67,13 +81,13 @@ const schema = z
 
     EMAIL_PROVIDER: z.enum(["smtp", "resend", "ses"]).default("smtp"),
     EMAIL_FROM: z.string().default("Backend Uptime <noreply@backenduptime.local>"),
-    RESEND_API_KEY: z.string().optional(),
+    RESEND_API_KEY: blankAsUnset(z.string().optional()),
     SMTP_URL: z.string().default("smtp://localhost:1025"),
 
     // Amazon SES (used when EMAIL_PROVIDER=ses); credentials optional (IAM role).
     AWS_REGION: z.string().default("us-east-1"),
-    AWS_ACCESS_KEY_ID: z.string().optional(),
-    AWS_SECRET_ACCESS_KEY: z.string().optional(),
+    AWS_ACCESS_KEY_ID: blankAsUnset(z.string().optional()),
+    AWS_SECRET_ACCESS_KEY: blankAsUnset(z.string().optional()),
     EMAIL_MAX_RETRIES: z.coerce.number().int().min(1).max(10).default(3),
 
     // Stripe billing. Optional so the app boots without billing configured
@@ -97,12 +111,14 @@ const schema = z
     // believed — rate limits and audit logs are keyed on it. Too high and a
     // client can choose its own address; too low and every client shares the
     // proxy's. Unset: 1 in production, 0 otherwise.
-    TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(8).optional(),
+    // Blank is unset, not 0: z.coerce.number() reads "" as 0, which would drop
+    // the production default of one hop.
+    TRUSTED_PROXY_HOPS: blankAsUnset(z.coerce.number().int().min(0).max(8).optional()),
 
     ENABLE_OPENAPI_REFERENCE: booleanString.optional(),
 
-    OTEL_EXPORTER_OTLP_ENDPOINT: z.string().url().optional(),
-    OTEL_SERVICE_NAME: z.string().default("backend-uptime-api"),
+    OTEL_EXPORTER_OTLP_ENDPOINT: blankAsUnset(z.string().url().optional()),
+    OTEL_SERVICE_NAME: blankAsUnset(z.string().default("backend-uptime-api")),
     LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
   })
   .superRefine((env, ctx) => {

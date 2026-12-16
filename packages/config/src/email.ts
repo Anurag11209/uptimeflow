@@ -1,6 +1,16 @@
 import { z } from "zod";
 
 /**
+ * `.env.example` ships the static keys blank (`AWS_ACCESS_KEY_ID=`), which
+ * `--env-file` reads as an empty string: treat that as "not supplied" so the
+ * default credential chain applies, exactly as when the keys are absent.
+ */
+const optionalCredential = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  z.string().min(1).optional(),
+);
+
+/**
  * Email transport configuration (Amazon SES).
  *
  * AWS credentials are optional: when omitted, the AWS SDK's default credential
@@ -9,8 +19,8 @@ import { z } from "zod";
  */
 export const emailConfigSchema = z.object({
   AWS_REGION: z.string().min(1).default("us-east-1"),
-  AWS_ACCESS_KEY_ID: z.string().min(1).optional(),
-  AWS_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+  AWS_ACCESS_KEY_ID: optionalCredential,
+  AWS_SECRET_ACCESS_KEY: optionalCredential,
   EMAIL_FROM: z
     .string()
     .min(3)

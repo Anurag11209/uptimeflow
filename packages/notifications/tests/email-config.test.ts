@@ -32,4 +32,17 @@ describe("parseEmailConfig", () => {
   it("throws a readable error for an invalid EMAIL_FROM", () => {
     expect(() => parseEmailConfig({ EMAIL_FROM: "not-an-email" })).toThrow(EmailConfigError);
   });
+
+  // Regression (#33): the API parses this on every boot, and .env.example
+  // ships the static keys blank — `--env-file` reads `KEY=` as "".
+  it("reads blank static keys as absent, so the default credential chain applies", () => {
+    const config = parseEmailConfig({
+      AWS_REGION: "us-east-1",
+      AWS_ACCESS_KEY_ID: "",
+      AWS_SECRET_ACCESS_KEY: " ",
+    });
+    expect(config.accessKeyId).toBeUndefined();
+    expect(config.secretAccessKey).toBeUndefined();
+    expect(config.hasStaticCredentials).toBe(false);
+  });
 });

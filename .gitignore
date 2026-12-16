@@ -31,3 +31,8 @@ secrets.*
 # Playwright (browser tests are opt-in; see apps/web/playwright.config.ts)
 test-results/
 playwright-report/
+
+# Per-machine Compose overrides (e.g. remapping a port that is taken locally).
+# Compose merges this file automatically; keep it out of the repo so the
+# committed ports always match .env.example.
+docker-compose.override.yml

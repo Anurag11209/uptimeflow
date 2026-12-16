@@ -135,11 +135,21 @@ const PLANS: Array<{
   },
 ];
 
+/**
+ * An env value, or null when it is absent OR blank. `.env.example` ships the
+ * STRIPE_PRICE_* keys blank, and `??` keeps "" — which `stripePriceId @unique`
+ * then rejects on the second plan (Postgres allows many NULLs in a unique
+ * index, but only one "").
+ */
+function envOrNull(key: string): string | null {
+  return process.env[key]?.trim() || null;
+}
+
 /** Optional per-tier Stripe ids from env, e.g. STRIPE_PRICE_GROWTH / STRIPE_PRODUCT_GROWTH. */
 function stripeIds(tier: PlanTier): { stripePriceId: string | null; stripeProductId: string | null } {
   return {
-    stripePriceId: process.env[`STRIPE_PRICE_${tier}`] ?? null,
-    stripeProductId: process.env[`STRIPE_PRODUCT_${tier}`] ?? null,
+    stripePriceId: envOrNull(`STRIPE_PRICE_${tier}`),
+    stripeProductId: envOrNull(`STRIPE_PRODUCT_${tier}`),
   };
 }
 
