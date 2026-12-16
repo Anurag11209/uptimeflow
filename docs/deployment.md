@@ -110,6 +110,9 @@ sender (queue-first); the API only exposes the health check.
 
 - **Health:** `GET /internal/email/health` → `{ provider, status, region }`
   (200 healthy / 503 unhealthy). Probe it after deploy and alert on `unhealthy`.
+  It requires `Authorization: Bearer $METRICS_TOKEN`, like `/metrics`: each
+  call makes an SES API request and a failure reports the provider's error
+  text, so it is not answered for anonymous callers.
 - **Observability:** the SES provider emits structured logs (`provider`,
   `recipient`, `template`, `status`, `error`) and the metrics
   `emails_sent_total`, `emails_failed_total`, `email_send_duration_ms`,

@@ -5,6 +5,7 @@ import type { PrismaClient } from "@backend-uptime/db";
 import type { AlertEnqueuer } from "@backend-uptime/monitoring";
 import type { AuthHandler, GetSession } from "./context.js";
 import type { Env } from "./env.js";
+import { boundedAuthBody } from "./middleware/auth-request-body.js";
 import { authenticate } from "./middleware/authenticate.js";
 import { trustedClientIp } from "./middleware/client-ip.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
@@ -218,14 +219,22 @@ export function createServer(deps: ServerDeps): Express {
   app.use(securityHeaders());
   app.use(corsPolicy(deps.env));
 
-  // Better Auth owns /api/auth/* and parses its own request bodies.
-  // It MUST be mounted before express.json() — a consumed body stream
-  // breaks Better Auth's handler.
+  // Better Auth owns /api/auth/* and parses its own request bodies, so it is
+  // mounted before express.json() — a body parsed into an object would not
+  // reach Better Auth as the bytes the client sent.
   //
-  // withCloneableRequest buffers the body so Better Auth's sign-up route can
-  // clone the request twice without the second clone throwing "unusable",
-  // which silently cost the verification email. See the module for the detail.
-  app.all("/api/auth/{*any}", toNodeHandler(withCloneableRequest(deps.authHandler)));
+  // boundedAuthBody reads the body as-is, up to a fixed size, and refuses
+  // anything larger with 413 before the handler runs: this route is open to
+  // unauthenticated callers and would otherwise buffer whatever they send.
+  //
+  // withCloneableRequest keeps the body replayable so Better Auth's sign-up
+  // route can clone the request twice without the second clone throwing
+  // "unusable", which silently cost the verification email. See the module.
+  app.all(
+    "/api/auth/{*any}",
+    boundedAuthBody(),
+    toNodeHandler(withCloneableRequest(deps.authHandler)),
+  );
 
   // Stripe webhook also needs the raw body for signature verification, so it
   // too is mounted before express.json() (it brings its own raw() parser).
@@ -239,12 +248,14 @@ export function createServer(deps: ServerDeps): Express {
 
   app.use(express.json({ limit: "1mb" }));
 
-  // Unauthenticated infrastructure endpoints (not rate limited).
+  // Infrastructure endpoints (not rate limited). /healthz and /readyz are
+  // open; /metrics and /internal/* require the operations token.
   app.use(healthRouter({ prisma: deps.prisma, redis: deps.redis }));
   app.use(metricsRouter({ registry: deps.metrics.registry, env: deps.env }));
   app.use(
     emailHealthRouter({
       emailProvider: deps.emailProvider ?? new LoggingEmailProvider(deps.logger),
+      env: deps.env,
     }),
   );
   // Edge hostname → status-page resolution (Caddy TLS ask + public renderer).
