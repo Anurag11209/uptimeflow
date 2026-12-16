@@ -36,10 +36,9 @@ import {
 // ─── The four that genuinely leaked ──────────────────────────────────────────
 
 test("profile display name: an unhydrated submit posts instead of leaking", async ({
-  context,
   page,
 }) => {
-  await signedIn(context, page);
+  await signedIn(page);
   await page.goto("/dashboard/settings/profile", { waitUntil: "networkidle" });
   await page.waitForSelector("#name");
 
@@ -52,10 +51,9 @@ test("profile display name: an unhydrated submit posts instead of leaking", asyn
 });
 
 test("profile email change: an unhydrated submit posts instead of leaking", async ({
-  context,
   page,
 }) => {
-  await signedIn(context, page);
+  await signedIn(page);
   await page.goto("/dashboard/settings/profile", { waitUntil: "networkidle" });
   await page.waitForSelector("#new-email");
 
@@ -67,10 +65,9 @@ test("profile email change: an unhydrated submit posts instead of leaking", asyn
 });
 
 test("member invite: a third party's address does not reach the URL", async ({
-  context,
   page,
 }) => {
-  await signedIn(context, page);
+  await signedIn(page);
   await page.goto("/dashboard/settings/members", { waitUntil: "networkidle" });
   await page.waitForSelector("#invite-email");
 
@@ -85,10 +82,9 @@ test("member invite: a third party's address does not reach the URL", async ({
 // ─── The ones that did not leak, held to the same contract ───────────────────
 
 test("organization settings: an unhydrated submit posts instead of navigating away", async ({
-  context,
   page,
 }) => {
-  await signedIn(context, page);
+  await signedIn(page);
   await page.goto("/dashboard/settings/organization", { waitUntil: "networkidle" });
   await page.waitForSelector("#billingContact");
 

@@ -24,6 +24,7 @@ import { BreadcrumbProvider } from "@/components/breadcrumb-context";
 import { CommandPalette, CommandPaletteTrigger } from "@/components/command-palette";
 import { useSession } from "@/lib/auth-client";
 import { useMe } from "@/lib/queries";
+import { clearDashboardHandoff, reasonForMissingSession, signInPath } from "@/lib/session-handoff";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -41,7 +42,7 @@ const SIDEBAR_COLLAPSE_KEY = "uptimeflow:sidebar-collapsed";
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { data: session, isPending } = useSession();
+  const { data: session, isPending, error: sessionError } = useSession();
   const { data: me } = useMe();
 
   const [collapsed, setCollapsed] = useState(false);
@@ -120,13 +121,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     });
   }
 
-  // Client-side guard backing the cookie middleware: bounce out if the
-  // session resolves to nothing.
+  // The dashboard's only session gate (the web host never receives the
+  // session cookie — see middleware.ts). The session is loaded from the API;
+  // without one, go to /sign-in and say why: signed out, or the session could
+  // not be checked at all. The API still authorizes every data request itself.
   useEffect(() => {
-    if (!isPending && !session) {
-      router.replace("/sign-in");
+    if (isPending) return;
+    if (session) {
+      clearDashboardHandoff();
+      return;
     }
-  }, [isPending, session, router]);
+    router.replace(signInPath(reasonForMissingSession(sessionError)));
+  }, [isPending, session, sessionError, router]);
 
   // No organization yet → force creation before the dashboard renders.
   useEffect(() => {

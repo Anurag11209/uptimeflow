@@ -3,15 +3,21 @@ import { buildCsp } from "@/lib/csp";
 import { isCustomHostCandidate, parseAppHosts } from "@/lib/custom-host";
 
 /**
- * Edge gate for the dashboard. This is a cheap cookie-presence check, not a
- * trust boundary — the API validates every session server-side and the
- * dashboard layout re-checks via useSession. We only redirect obvious
- * signed-out traffic away from /dashboard before any JS loads.
+ * There is deliberately no session check here.
+ *
+ * The session cookie is set by the API host (api.*) and scoped to it, so this
+ * server — on the app host (app.*) — never receives it. The cookie-presence
+ * redirect that used to sit here could therefore never pass in a deployment
+ * where the two are on different hostnames, and sent every signed-in user from
+ * /dashboard straight back to /sign-in (staging, 2026-12-16). It only ever
+ * worked locally, where both run on `localhost` and share cookies.
+ *
+ * Who is signed in is decided in the browser, by asking the API: the dashboard
+ * layout loads the session with a credentialed request and sends a visitor
+ * without one to /sign-in, and the API authorizes every request for dashboard
+ * data on its own. Nothing under /dashboard renders data on this server — its
+ * pages are client components, and its route handlers only redirect.
  */
-const SESSION_COOKIES = [
-  "better-auth.session_token",
-  "__Secure-better-auth.session_token",
-];
 
 const APP_HOSTS = parseAppHosts(process.env.NEXT_PUBLIC_APP_HOSTNAMES);
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -68,19 +74,11 @@ export async function middleware(request: NextRequest) {
     return withCsp(new NextResponse("Not found", { status: 404 }));
   }
 
-  // ── Dashboard guard (unchanged) ────────────────────────────────────────
-  if (pathname.startsWith("/dashboard")) {
-    const hasSession = SESSION_COOKIES.some((name) => request.cookies.has(name));
-    if (!hasSession) {
-      return withCsp(NextResponse.redirect(new URL("/sign-in", request.url)));
-    }
-  }
-
   return withCsp(NextResponse.next({ request: { headers: requestHeaders } }));
 }
 
 export const config = {
-  // Runs on the dashboard (guard) and on root/app paths (so a custom host can
-  // be rewritten); static assets, image optimizer, and favicon are excluded.
+  // Runs on every page (for the CSP nonce, and so a custom host can be
+  // rewritten); static assets, image optimizer, and favicon are excluded.
   matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };
