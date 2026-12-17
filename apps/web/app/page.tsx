@@ -8,6 +8,7 @@ import { ProductTour } from "@/components/home/product-tour";
 import { Regions } from "@/components/home/regions";
 import { SiteFooter } from "@/components/home/site-footer";
 import { SiteHeader } from "@/components/home/site-header";
+import { DEMO_VIEW_PARAM, parseDemoView } from "@/lib/demo-tour";
 import { THEME_COOKIE, themeSetting } from "@/lib/theme";
 
 // The homepage carries the product name; the rest of the app still uses the
@@ -25,18 +26,25 @@ export const metadata: Metadata = {
  * sign up. Every section is server-rendered; the only client code is the
  * header's menus, the theme switch and the tour's tabs. Styles: app/home.css.
  */
-export default async function LandingPage() {
+export default async function LandingPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   // Rendered in the visitor's chosen theme, or "system" to follow their OS
   // until they choose (lib/theme.ts); globals.css keys the light tokens off
   // data-theme, so there is no flash and no script before paint.
   const theme = themeSetting((await cookies()).get(THEME_COOKIE)?.value);
+  // `/?view=<id>#demo` opens the tour on that view, as the header's product
+  // links do; anything else shows the default, Monitoring.
+  const view = parseDemoView((await searchParams)[DEMO_VIEW_PARAM]);
 
   return (
     <div data-theme-root data-theme={theme} className="flex min-h-screen flex-col">
       <SiteHeader theme={theme} />
 
       <main className="flex-1">
-        <ProductTour />
+        <ProductTour view={view} />
         <div className="uf-lower">
           <Regions />
           <IncidentFlow />

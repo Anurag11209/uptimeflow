@@ -51,4 +51,12 @@ describe("the homepage FAQ", () => {
   it("states the shortest check interval the monitor form offers", () => {
     expect(answer("monitor")).toContain(`every ${Math.min(...INTERVAL_OPTIONS)} seconds`);
   });
+
+  it("promises no escalation emails and no emailed status updates, which are not sent today", () => {
+    // components/home/incident-flow.tsx explains why neither is offered.
+    expect(answer("alerts")).not.toMatch(/on[- ]call|escalat/);
+    expect(answer("status-page")).not.toMatch(/subscri|by email/);
+    // The verified part stays: the same channels hear the recovery.
+    expect(answer("alerts")).toContain("the same channels hear when the monitor recovers");
+  });
 });

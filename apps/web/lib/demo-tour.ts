@@ -13,6 +13,27 @@
  */
 import type { ProbeRegion } from "@/lib/monitors";
 
+/**
+ * The tour's three views, in tab order (components/home/product-tour.tsx). A
+ * link opens the homepage on one of them with `/?view=<id>#demo`: app/page.tsx
+ * reads the parameter, so the view is already selected in the server render,
+ * with or without JavaScript, and #demo is the tablet that shows it.
+ */
+export const DEMO_VIEW_IDS = ["monitors", "incident", "status"] as const;
+export type DemoViewId = (typeof DEMO_VIEW_IDS)[number];
+export const DEMO_VIEW_PARAM = "view";
+export const DEMO_ANCHOR = "demo";
+
+/** The homepage, opened on one of the tour's views. */
+export function demoViewHref(view: DemoViewId): string {
+  return `/?${DEMO_VIEW_PARAM}=${view}#${DEMO_ANCHOR}`;
+}
+
+/** The view a `view` query value names; undefined for anything else (absent, repeated, unknown). */
+export function parseDemoView(value: unknown): DemoViewId | undefined {
+  return DEMO_VIEW_IDS.find((view) => view === value);
+}
+
 export const DEMO_MONITORS = ["Website", "Public API", "Checkout"] as const;
 
 export const DEMO_INCIDENT = {
@@ -64,7 +85,7 @@ export const DEMO_TIMELINE = [
   {
     at: DEMO_INCIDENT.detectedAt,
     title: "Outage detected",
-    detail: "API checks timed out. On-call engineer alerted.",
+    detail: "API checks timed out. Alert emailed to the team.",
   },
   {
     at: DEMO_INCIDENT.acknowledgedAt,
@@ -86,11 +107,12 @@ export const DEMO_STATUS_UPDATE = {
 } as const;
 
 /**
- * The alert the on-call engineer received when the incident opened, worded as
- * the product words it: the incident title is "<monitor> is down"
+ * The alert the monitor's email channel received when the incident opened,
+ * worded as the product words it: the incident title is "<monitor> is down"
  * (packages/monitoring pipeline.ts), the label is the integration event's
- * "Incident opened", and the detail is the HTTP probe's timeout error. An
- * escalation policy pages on-call responders by email.
+ * "Incident opened", and the detail is the HTTP probe's timeout error. It is
+ * a channel alert (lib/alert-channels.ts), not an escalation page: the
+ * homepage promises no on-call emails (components/home/incident-flow.tsx).
  */
 export const DEMO_ALERT = {
   at: DEMO_INCIDENT.detectedAt,
@@ -98,7 +120,7 @@ export const DEMO_ALERT = {
   title: `${DEMO_INCIDENT.monitor} is down`,
   detail: "Request timed out",
   channel: "Email",
-  recipient: "the on-call engineer",
+  recipient: "the team's alert inbox",
 } as const;
 
 /**

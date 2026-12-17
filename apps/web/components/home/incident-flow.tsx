@@ -4,12 +4,12 @@ const STEPS = [
   {
     at: DEMO_INCIDENT.detectedAt,
     title: "The check times out",
-    detail: "The incident opens and the on-call engineer is alerted.",
+    detail: "The incident opens and the monitor alerts its channels.",
   },
   {
     at: DEMO_INCIDENT.acknowledgedAt,
     title: "The team acknowledges",
-    detail: "No one else is paged while they investigate.",
+    detail: "The incident shows who acknowledged it while they investigate.",
   },
   {
     at: DEMO_INCIDENT.recoveredAt,
@@ -25,11 +25,15 @@ const STEPS = [
  * What the copy says is what the repository does: alert channels can be email,
  * Slack, Discord or a webhook (OFFERED_CHANNEL_TYPES in lib/alert-channels.ts;
  * the worker has no SMS, voice, PagerDuty or Opsgenie transport), and each
- * gets a recovery message too. An escalation policy emails on-call responders
- * and stops once the incident is acknowledged or resolved. A status-page
- * component linked to a monitor follows its health; incident updates are
- * written by the team and emailed to confirmed subscribers. Styles:
- * app/home.css.
+ * gets a recovery message too. Acknowledging records who did it (the incident
+ * page shows them). A status-page component linked to a monitor follows its
+ * health, and incident updates are written by the team.
+ *
+ * Deliberately not promised: escalation-policy emails to on-call responders
+ * and email copies of status updates for subscribers. Their email jobs are
+ * queued under ids BullMQ refuses (apps/worker/src/responder-notifier.ts,
+ * apps/api/src/services/status-notifier.ts), so neither is sent today.
+ * Styles: app/home.css.
  */
 export function IncidentFlow() {
   return (
@@ -63,8 +67,7 @@ export function IncidentFlow() {
             <h3>Who gets notified</h3>
             <p>
               Each monitor alerts the channels you attach to it: email, Slack, Discord or a webhook,
-              with a second message when it recovers. An escalation policy also emails whoever is
-              on call, then moves to its next step until someone acknowledges.
+              with a second message when it recovers.
             </p>
             <div className="uf-example">
               <div className="uf-example-top">
@@ -87,8 +90,7 @@ export function IncidentFlow() {
             <h3>What customers see</h3>
             <p>
               Link a monitor to your public status page and its component shows the outage
-              automatically. Your team writes each update, and subscribers who confirmed their email
-              get a copy.
+              automatically. Your team writes the updates customers read there.
             </p>
             <div className="uf-example">
               <div className="uf-example-top">

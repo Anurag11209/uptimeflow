@@ -9,12 +9,15 @@ import {
   DEMO_REGION_CHECKS,
   DEMO_STATUS_UPDATE,
   DEMO_TIMELINE,
+  DEMO_VIEW_IDS,
   articleFor,
   availabilityPct,
   countWord,
+  demoViewHref,
   hourLabel,
   latencyStory,
   minuteOfDay,
+  parseDemoView,
 } from "../lib/demo-tour";
 import { ALL_REGIONS, REGION_LABELS } from "../lib/monitors";
 
@@ -67,7 +70,30 @@ describe("the sample incident", () => {
     expect(DEMO_ALERT.at).toBe(DEMO_INCIDENT.detectedAt);
     expect(DEMO_ALERT.title).toBe(`${DEMO_INCIDENT.monitor} is down`);
     expect(DEMO_ALERT.label).toBe("Incident opened");
-    expect(DEMO_TIMELINE[0].detail).toMatch(/On-call engineer alerted/);
+    expect(DEMO_TIMELINE[0].detail).toBe("API checks timed out. Alert emailed to the team.");
+    expect(DEMO_ALERT.channel).toBe("Email");
+  });
+
+  it("is alerted through a channel, never by paging whoever is on call", () => {
+    // Escalation emails are not sent today (components/home/incident-flow.tsx).
+    const told = [...DEMO_TIMELINE.map((s) => s.detail), DEMO_ALERT.recipient].join(" ");
+    expect(told).not.toMatch(/on[- ]call|escalat|\bpaged\b|\bpaging\b/i);
+  });
+});
+
+describe("links to a view of the tour", () => {
+  it("open the homepage at the demo, on that view", () => {
+    expect(DEMO_VIEW_IDS).toEqual(["monitors", "incident", "status"]);
+    expect(demoViewHref("monitors")).toBe("/?view=monitors#demo");
+    expect(demoViewHref("incident")).toBe("/?view=incident#demo");
+    expect(demoViewHref("status")).toBe("/?view=status#demo");
+  });
+
+  it("name only the tour's own views", () => {
+    for (const id of DEMO_VIEW_IDS) expect(parseDemoView(id)).toBe(id);
+    for (const value of [undefined, "", "Status", "dashboard", "status#demo", ["status"]]) {
+      expect(parseDemoView(value)).toBeUndefined();
+    }
   });
 });
 

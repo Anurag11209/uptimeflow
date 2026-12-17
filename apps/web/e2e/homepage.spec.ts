@@ -9,13 +9,17 @@ import { expect, test, type Page } from "@playwright/test";
  *    until one is pressed; pressing one switches in place once hydrated, and
  *    without JS POSTs to /theme. Dropdowns and the mobile menu are <details>,
  *    so they open without JS; once hydrated they also close on a link, Escape
- *    and a click elsewhere.
+ *    and a click elsewhere. Every destination is public: product links open
+ *    the demo on their view (`/?view=<id>#demo`), Integrations the alerts
+ *    section. The full row fits from the 69rem breakpoint up, and in-page
+ *    jumps stop below the sticky header.
  *  - Hero: one sample incident in three views — Monitoring, Incident timeline
- *    and Public status page — picked by click, tap or keyboard.
+ *    and Public status page — picked by click, tap, keyboard or link.
  *  - Below the tour: regions, alerts and status pages, pricing, FAQ and a
  *    last "Start monitoring", then the footer. Every sample figure is
- *    labelled; the copy names only channels the product can deliver; every
- *    link goes somewhere that exists; nothing scrolls sideways from 320 px up.
+ *    labelled; the copy names only channels the product can deliver and
+ *    promises no email it does not send; every link goes somewhere that
+ *    exists; nothing scrolls sideways from 320 px up.
  *
  * `next dev` cannot show any of the hydrated behaviour: the CSP blocks the dev
  * runtime's eval, so nothing hydrates there.
@@ -33,6 +37,46 @@ const VIEWS = [
   { tab: "Status page", panel: "#view-status", heading: "Public status page" },
 ] as const;
 type View = (typeof VIEWS)[number];
+
+const REPO = "https://github.com/Anurag11209/uptimeflow";
+
+/** The header's links to the product, each opening the demo on its view. */
+const PRODUCT_LINKS = [
+  { group: "Platform", label: "Uptime monitoring", href: "/?view=monitors#demo", view: VIEWS[0] },
+  { group: "Platform", label: "Incident management", href: "/?view=incident#demo", view: VIEWS[1] },
+  { group: "Platform", label: "Status pages", href: "/?view=status#demo", view: VIEWS[2] },
+  { group: null, label: "Incidents", href: "/?view=incident#demo", view: VIEWS[1] },
+  { group: null, label: "Status pages", href: "/?view=status#demo", view: VIEWS[2] },
+] as const;
+
+/** How far below the sticky header an element's top sits, in px (negative: under it). */
+const belowHeader = (page: Page, selector: string) =>
+  page.evaluate((sel) => {
+    const header = document.querySelector(".uf-header")!.getBoundingClientRect().bottom;
+    return Math.round(document.querySelector(sel)!.getBoundingClientRect().top - header);
+  }, selector);
+
+/** How far a section's 1px top rule reaches below the sticky header, in px (≤ 0: hidden under it). */
+const ruleOverhang = (page: Page, section: string) =>
+  page.evaluate((sel) => {
+    const header = document.querySelector(".uf-header")!.getBoundingClientRect().bottom;
+    const wrap = document.querySelector(`${sel} > .uf-wrap`)!;
+    const top = wrap.getBoundingClientRect().top;
+    return top + parseFloat(getComputedStyle(wrap).borderTopWidth) - header;
+  }, section);
+
+/** Presses Tab until the header control with this text has focus. */
+async function tabTo(page: Page, name: string) {
+  for (let presses = 0; presses < 20; presses++) {
+    await page.keyboard.press("Tab");
+    const focused = await page.evaluate(() => {
+      const el = document.activeElement;
+      return el?.closest(".uf-header") ? (el.textContent ?? "").trim() : null;
+    });
+    if (focused === name) return;
+  }
+  throw new Error(`Tab never reached "${name}" in the header`);
+}
 
 /**
  * The page is server-rendered, so its markup is on screen before React
@@ -282,6 +326,22 @@ test.describe("demo views", () => {
       await expect(page).toHaveURL(/#pricing$/);
       await expect(menu).not.toHaveAttribute("open");
     });
+
+    test("the menu's product links open their demo view, clear of the header", async ({ page }) => {
+      for (const link of [PRODUCT_LINKS[1], PRODUCT_LINKS[4]]) {
+        await page.goto("/");
+        await waitForHydration(page, ".uf-header");
+        await page.locator("summary.uf-menu").tap();
+        const sheet = page.locator(".uf-sheet");
+        if (link.group) await sheet.getByText(link.group, { exact: true }).tap();
+        await sheet.getByRole("link", { name: link.label, exact: true }).tap();
+        await page.waitForURL((url) => url.pathname + url.search + url.hash === link.href);
+        await expectSelected(page, link.view);
+        await expect.poll(() => belowHeader(page, "#demo"), link.label).toBeGreaterThanOrEqual(0);
+        await expect(page.locator(".uf-screen .uf-sample")).toBeInViewport();
+        await expect(page.locator("details.uf-menu-wrap")).not.toHaveAttribute("open");
+      }
+    });
   });
 });
 
@@ -343,6 +403,107 @@ test.describe("navigation", () => {
     await page.mouse.click(6, below);
     await expect(menu).not.toHaveAttribute("open");
   });
+
+  test("every destination is public, so none sends a signed-out visitor to sign in", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const hrefs = (selector: string) =>
+      page
+        .locator(selector)
+        .evaluateAll((as) =>
+          as.map((a) => [(a.textContent ?? "").trim(), a.getAttribute("href") ?? ""]),
+        );
+    const NAV_LINKS: [label: string, href: string][] = [
+      ["Uptime monitoring", "/?view=monitors#demo"],
+      ["Incident management", "/?view=incident#demo"],
+      ["Status pages", "/?view=status#demo"],
+      ["Documentation", `${REPO}/tree/main/docs`],
+      ["Pricing", "#pricing"],
+      ["Incidents", "/?view=incident#demo"],
+      ["Integrations", "#alerts"],
+      ["API reference", `${REPO}/blob/main/docs/openapi.yaml`],
+      ["Deployment guide", `${REPO}/blob/main/docs/deployment.md`],
+      ["Security overview", `${REPO}/blob/main/docs/security.md`],
+      ["Status pages", "/?view=status#demo"],
+    ];
+    expect(await hrefs(".uf-nav a")).toEqual(NAV_LINKS);
+    // The menu holds the same destinations, then Sign in.
+    expect(await hrefs(".uf-sheet a")).toEqual([...NAV_LINKS, ["Sign in", "/sign-in"]]);
+    await expect(page.locator(".uf-account > .uf-signin")).toHaveAttribute("href", "/sign-in");
+    await expect(page.locator(".uf-account > .uf-signup")).toHaveAttribute("href", "/sign-up");
+
+    for (const [label, href] of NAV_LINKS) {
+      expect(href, label).not.toMatch(/^\/dashboard/);
+      if (href.startsWith("#")) {
+        await expect(page.locator(href), label).toHaveCount(1);
+      } else if (href.startsWith("/")) {
+        const response = await page.request.get(href);
+        expect(response.status(), label).toBe(200);
+        expect(new URL(response.url()).pathname, label).toBe("/");
+      }
+    }
+  });
+
+  test("a product link opens its demo view from the keyboard, clear of the header", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    for (const link of PRODUCT_LINKS) {
+      const name = `${link.group ? `${link.group} › ` : ""}${link.label}`;
+      await page.goto("/");
+      await waitForHydration(page, ".uf-header");
+      await page.locator(".uf-header .uf-brand").focus();
+      if (link.group) {
+        await tabTo(page, link.group);
+        await page.keyboard.press("Enter");
+      }
+      await tabTo(page, link.label);
+      await page.keyboard.press("Enter");
+      await page.waitForURL((url) => url.pathname + url.search + url.hash === link.href);
+      await expectSelected(page, link.view);
+      await expect.poll(() => belowHeader(page, "#demo"), name).toBeGreaterThanOrEqual(0);
+      await expect(page.locator(".uf-screen .uf-sample"), name).toBeInViewport();
+    }
+  });
+
+  test("Integrations goes to the alerts section, clear of the header", async ({ page }) => {
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/");
+      await waitForHydration(page, ".uf-header");
+      if (width === 390) await page.locator("summary.uf-menu").click();
+      const nav = page.locator(width === 390 ? ".uf-sheet" : ".uf-nav");
+      await nav.getByRole("link", { name: "Integrations" }).click();
+      await expect(page).toHaveURL(/\/#alerts$/);
+      await expect(page.locator("#alerts .uf-category")).toHaveText("Alerts and status pages");
+      await expect
+        .poll(() => belowHeader(page, "#alerts .uf-category"), `${width}px`)
+        .toBeGreaterThanOrEqual(16);
+      expect(await ruleOverhang(page, "#alerts"), `rule at ${width}px`).toBeLessThanOrEqual(0);
+    }
+  });
+
+  test("after a link opens a view, the address follows the tabs", async ({ page }) => {
+    await page.goto("/?view=status#demo");
+    await hydrated(page);
+    await expectSelected(page, VIEWS[2]);
+    await page.getByRole("tab", { name: "Monitoring", exact: true }).click();
+    await expectSelected(page, VIEWS[0]);
+    await expect(page).toHaveURL(/\/\?view=monitors#demo$/);
+
+    // So the Status pages link opens what it names, not the view left on screen.
+    await page.locator(".uf-nav").getByRole("link", { name: "Status pages", exact: true }).click();
+    await page.waitForURL((url) => url.search === "?view=status");
+    await expectSelected(page, VIEWS[2]);
+
+    // A plain visit keeps its plain address.
+    await page.goto("/");
+    await hydrated(page);
+    await page.getByRole("tab", { name: "Incident timeline", exact: true }).click();
+    await expectSelected(page, VIEWS[1]);
+    expect(new URL(page.url()).search).toBe("");
+  });
 });
 
 test.describe("without JavaScript", () => {
@@ -377,6 +538,17 @@ test.describe("without JavaScript", () => {
     await expect(item.locator("p")).toContainText("email, Slack, Discord or your own webhook");
     await page.locator("footer").getByRole("link", { name: "Pricing" }).click();
     await expect(page).toHaveURL(/#pricing$/);
+    await expect.poll(() => belowHeader(page, "#pricing .uf-category")).toBeGreaterThanOrEqual(16);
+  });
+
+  test("a product link still opens its demo view", async ({ page }) => {
+    for (const link of PRODUCT_LINKS.slice(0, 3)) {
+      await page.goto(link.href);
+      await expectSelected(page, link.view);
+    }
+    // Anything but a view of the tour leaves the default.
+    await page.goto("/?view=dashboard#demo");
+    await expectSelected(page, VIEWS[0]);
   });
 
   test("the mobile menu and its groups still open", async ({ page }) => {
@@ -408,6 +580,9 @@ test.describe("below the tour", () => {
     await expect(card.locator("dt")).toHaveText(["Location", "Response time", "Result"]);
     await expect(card.locator("dd")).toHaveText(["N. America (East)", "98 ms", "Up · HTTP 200"]);
     await expect(regions).toContainText("not live measurements or a list of available regions");
+    await expect(regions.locator(".uf-section-lede").nth(1)).toHaveText(
+      "The regional comparison below uses sample data to show what each check records.",
+    );
 
     // Alerts: the demo's incident, and both examples labelled as samples.
     const alerts = page.locator("#alerts");
@@ -436,6 +611,51 @@ test.describe("below the tour", () => {
     await expect(page.locator("#alerts")).toContainText("email, Slack, Discord or a webhook");
     // No count of probe locations is claimed anywhere.
     expect(await page.locator("main").textContent()).not.toMatch(/\d+\s+(global\s+)?(probe\s+)?locations/i);
+  });
+
+  test("promises no on-call or subscriber emails, which are not sent today", async ({ page }) => {
+    await page.goto("/");
+    // Hidden demo views and closed FAQ answers are in the text too.
+    for (const section of ["#product-tour", "#alerts", "#faq"]) {
+      const text = (await page.locator(section).textContent()) ?? "";
+      expect(text, section).not.toMatch(/on[- ]call|escalat|subscri|\bpaged\b/i);
+    }
+    // The outage alert and the recovery story stay.
+    const alerts = page.locator("#alerts");
+    await expect(alerts).toContainText("with a second message when it recovers");
+    await expect(alerts.locator(".uf-steps li").first()).toContainText(
+      "The incident opens and the monitor alerts its channels.",
+    );
+    await expect(alerts.locator(".uf-example").first()).toContainText("To the team's alert inbox");
+  });
+
+  test("jumps to Pricing and the FAQ land below the sticky header", async ({ page }) => {
+    for (const width of [1440, 1280, 1110, 768, 390, 360]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/");
+      await waitForHydration(page, ".uf-header");
+      // Pricing from the header (from the menu below 69rem), the FAQ from the footer.
+      if (width < 1105) await page.locator("summary.uf-menu").click();
+      await page
+        .locator(width < 1105 ? ".uf-sheet" : ".uf-nav")
+        .getByRole("link", { name: "Pricing" })
+        .click();
+      await expect(page).toHaveURL(/#pricing$/);
+      await expect
+        .poll(() => belowHeader(page, "#pricing .uf-category"), `Pricing at ${width}px`)
+        .toBeGreaterThanOrEqual(16);
+      // The section's top rule stays under the header's border, not a second line below it.
+      expect(
+        await ruleOverhang(page, "#pricing"),
+        `Pricing rule at ${width}px`,
+      ).toBeLessThanOrEqual(0);
+      await page.locator("footer").getByRole("link", { name: "FAQ" }).click();
+      await expect(page).toHaveURL(/#faq$/);
+      await expect
+        .poll(() => belowHeader(page, "#faq .uf-category"), `FAQ at ${width}px`)
+        .toBeGreaterThanOrEqual(16);
+      expect(await ruleOverhang(page, "#faq"), `FAQ rule at ${width}px`).toBeLessThanOrEqual(0);
+    }
   });
 
   test("pricing keeps every plan, price, limit and sign-up link", async ({ page }) => {
@@ -528,14 +748,47 @@ test.describe("below the tour", () => {
   test("nothing scrolls sideways from 320 px to desktop, in either theme", async ({ page }) => {
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
-      for (const width of [320, 360, 390, 768, 1024, 1280, 1440]) {
+      // 1105–1200 px: just above the 69rem breakpoint, where the full header row is tightest.
+      for (const width of [320, 360, 390, 768, 1024, 1105, 1110, 1120, 1160, 1200, 1280, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto("/");
-        const { scrollWidth, clientWidth } = await page.evaluate(() => ({
-          scrollWidth: document.documentElement.scrollWidth,
-          clientWidth: document.documentElement.clientWidth,
-        }));
+        const { scrollWidth, clientWidth, headerRoom } = await page.evaluate(() => {
+          // Room between the header's last visible control and the bar's padding:
+          // negative once the row runs into the padding, before the page scrolls.
+          const bar = document.querySelector(".uf-bar")!;
+          const inner =
+            bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight);
+          const shown = [...document.querySelectorAll(".uf-account > *")].filter(
+            (el) => el.getBoundingClientRect().width > 0,
+          );
+          return {
+            scrollWidth: document.documentElement.scrollWidth,
+            clientWidth: document.documentElement.clientWidth,
+            headerRoom: Math.round(inner - shown.at(-1)!.getBoundingClientRect().right),
+          };
+        });
         expect(scrollWidth, `${colorScheme} at ${width}px`).toBeLessThanOrEqual(clientWidth);
+        expect(headerRoom, `header row, ${colorScheme} at ${width}px`).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  test("sign-in and sign-up share the header's wordmark position, not its jump padding", async ({
+    page,
+  }) => {
+    const wordmarkLeft = () =>
+      page.locator(".uf-header .uf-brand").evaluate((el) => el.getBoundingClientRect().left);
+    const scrollPadding = () =>
+      page.evaluate(() => getComputedStyle(document.documentElement).scrollPaddingTop);
+    for (const width of [390, 1024, 1105, 1110, 1200, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto("/");
+      const home = await wordmarkLeft();
+      expect(await scrollPadding()).not.toBe("auto");
+      for (const path of ["/sign-in", "/sign-up"]) {
+        await page.goto(path);
+        expect(await wordmarkLeft(), `${path} at ${width}px`).toBe(home);
+        expect(await scrollPadding(), `${path} at ${width}px`).toBe("auto");
       }
     }
   });

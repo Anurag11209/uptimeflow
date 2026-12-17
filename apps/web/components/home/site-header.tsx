@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 import { ThemeSwitch } from "@/components/home/theme-switch";
+import { demoViewHref } from "@/lib/demo-tour";
 import type { ThemeSetting } from "@/lib/theme";
 
 const REPO = "https://github.com/Anurag11209/uptimeflow";
@@ -16,9 +17,13 @@ const icon = (shape: ReactNode) => (
 );
 
 /**
- * The approved navigation, in order. Product links go to the matching
- * dashboard pages (a signed-out visitor is sent to sign in first); Pricing
- * stays on the homepage's own pricing section.
+ * The approved navigation, in order. Every destination is public, so no link
+ * here sends a signed-out visitor to sign in. Each product link opens the
+ * homepage's demo on its view (demoViewHref: app/page.tsx selects the view in
+ * the server render, so it works without JavaScript too). Integrations goes
+ * to the section listing the alert channels, as no public page covers
+ * integrations yet. Pricing stays on the homepage's own pricing section, and
+ * the docs live in the repository.
  */
 const NAV: (NavLink | NavGroup)[] = [
   {
@@ -26,17 +31,17 @@ const NAV: (NavLink | NavGroup)[] = [
     links: [
       {
         label: "Uptime monitoring",
-        href: "/dashboard/monitors",
+        href: demoViewHref("monitors"),
         icon: icon(<path d="M2 13h5l3-8 4 15 3-9 2 2h3" />),
       },
       {
         label: "Incident management",
-        href: "/dashboard/incidents",
+        href: demoViewHref("incident"),
         icon: icon(<path d="M18 10a6 6 0 0 0-12 0c0 5-2 6-2 7h16c0-1-2-2-2-7ZM10 20h4" />),
       },
       {
         label: "Status pages",
-        href: "/dashboard/status-pages",
+        href: demoViewHref("status"),
         icon: icon(
           <>
             <rect x="3" y="4" width="18" height="16" rx="3" />
@@ -48,8 +53,8 @@ const NAV: (NavLink | NavGroup)[] = [
   },
   { label: "Documentation", href: `${REPO}/tree/main/docs` },
   { label: "Pricing", href: "#pricing" },
-  { label: "Incidents", href: "/dashboard/incidents" },
-  { label: "Integrations", href: "/dashboard/settings/integrations" },
+  { label: "Incidents", href: demoViewHref("incident") },
+  { label: "Integrations", href: "#alerts" },
   {
     label: "Resources",
     links: [
@@ -58,7 +63,7 @@ const NAV: (NavLink | NavGroup)[] = [
       { label: "Security overview", href: `${REPO}/blob/main/docs/security.md` },
     ],
   },
-  { label: "Status pages", href: "/dashboard/status-pages" },
+  { label: "Status pages", href: demoViewHref("status") },
 ];
 
 function NavEntries() {

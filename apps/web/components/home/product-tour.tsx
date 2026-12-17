@@ -7,6 +7,7 @@ import {
   DEMO_MONITORS,
   DEMO_STATUS_UPDATE,
   DEMO_TIMELINE,
+  type DemoViewId,
   availabilityPct,
   countWord,
   hourLabel,
@@ -145,7 +146,8 @@ function StatusPageView() {
   );
 }
 
-const VIEWS: DemoView[] = [
+// Ids are DEMO_VIEW_IDS (lib/demo-tour.ts), in the same order: links name them.
+const VIEWS: (DemoView & { id: DemoViewId })[] = [
   {
     id: "monitors",
     label: "Monitoring",
@@ -180,14 +182,16 @@ const VIEWS: DemoView[] = [
 /**
  * The homepage hero and product tour, as in the approved prototype: the
  * headline beside a dashboard on desktop (below it on narrow screens), and
- * three views of one sample incident to switch between. Styles: app/home.css.
+ * three views of one sample incident to switch between. `view` is the one a
+ * link opened (app/page.tsx); Monitoring otherwise. Styles: app/home.css.
  */
-export function ProductTour() {
+export function ProductTour({ view }: { view?: DemoViewId }) {
   return (
     <section className="uf-tour" id="product-tour" aria-labelledby="hero-heading">
       <div className="uf-tour-wrap">
         <DemoTabs
           views={VIEWS}
+          initial={view}
           intro={
             <div className="uf-intro">
               <p className="uf-category">Uptime monitoring &amp; incident management</p>

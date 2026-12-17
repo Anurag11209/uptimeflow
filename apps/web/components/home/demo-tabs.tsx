@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { DEMO_ANCHOR, DEMO_VIEW_PARAM } from "@/lib/demo-tour";
 
 export type DemoView = {
   id: string;
@@ -25,19 +26,49 @@ const ARROWS: Record<string, (index: number, count: number) => number> = {
  *
  * The views themselves render on the server and arrive as `content`; only the
  * selection lives here. "Sample workspace" sits in the screen's top bar, above
- * every view. Without JavaScript the Monitoring view shows and the tabs do
- * nothing.
+ * every view.
+ *
+ * `initial` is the view a link asked for (`/?view=<id>#demo`, read by
+ * app/page.tsx), so it is selected in the server render. Without JavaScript
+ * that view shows and the tabs do nothing; the Monitoring view is the
+ * default. Once a link has named a view, switching tabs rewrites `view` to the
+ * view on screen, so a reload, a copied address or following that link again
+ * shows what it says.
  */
-export function DemoTabs({ intro, views }: { intro: ReactNode; views: DemoView[] }) {
-  const [selected, setSelected] = useState(0);
+export function DemoTabs({
+  intro,
+  views,
+  initial,
+}: {
+  intro: ReactNode;
+  views: DemoView[];
+  initial?: string;
+}) {
+  const [selected, setSelected] = useState(() =>
+    Math.max(
+      0,
+      views.findIndex((view) => view.id === initial),
+    ),
+  );
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const select = (index: number) => {
+    setSelected(index);
+    const id = views[index]?.id;
+    const url = new URL(window.location.href);
+    if (!id || !url.searchParams.has(DEMO_VIEW_PARAM)) return;
+    if (url.searchParams.get(DEMO_VIEW_PARAM) === id) return;
+    url.searchParams.set(DEMO_VIEW_PARAM, id);
+    // `null` state: Next.js keeps its own history state and router URL in step.
+    window.history.replaceState(null, "", url);
+  };
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const move = ARROWS[event.key];
     if (!move) return;
     event.preventDefault();
     const next = move(index, views.length);
-    setSelected(next);
+    select(next);
     tabs.current[next]?.focus();
   };
 
@@ -45,7 +76,12 @@ export function DemoTabs({ intro, views }: { intro: ReactNode; views: DemoView[]
     <>
       <div className="uf-exhibit">
         {intro}
-        <div className="uf-studio" role="group" aria-label="Interactive dashboard example">
+        <div
+          className="uf-studio"
+          id={DEMO_ANCHOR}
+          role="group"
+          aria-label="Interactive dashboard example"
+        >
           <div className="uf-desk-shadow" aria-hidden="true" />
           <div className="uf-stand" aria-hidden="true" />
           <div className="uf-tablet">
@@ -90,7 +126,7 @@ export function DemoTabs({ intro, views }: { intro: ReactNode; views: DemoView[]
               aria-selected={index === selected}
               aria-controls={`view-${view.id}`}
               tabIndex={index === selected ? 0 : -1}
-              onClick={() => setSelected(index)}
+              onClick={() => select(index)}
               onKeyDown={(event) => onKeyDown(event, index)}
             >
               <span className="uf-tab-icon" aria-hidden="true">

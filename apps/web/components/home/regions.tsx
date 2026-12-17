@@ -3,9 +3,11 @@ import { DEMO_INCIDENT, DEMO_REGION_CHECKS } from "@/lib/demo-tour";
 /**
  * "See how your service responds": what one check records, shown
  * as the demo's Public API checked from three regions. The cards are fixed
- * samples (lib/demo-tour.ts) and say so, next to the figures, beside the
- * indicator and under the cards. They are not a list of the regions a
- * deployment serves, so the copy names no locations as available.
+ * samples (lib/demo-tour.ts) and say so in the lede above them, next to the
+ * figures, beside the indicator and under the cards. They are not a list of
+ * the regions a deployment serves (the worker serves only PROBE_REGIONS,
+ * NA_EAST unless set), so the copy names no locations as available and
+ * promises no comparison of live regions.
  *
  * Every claim here is what the product does today: a check records the
  * region it ran from, its result, HTTP status and response time
@@ -27,7 +29,7 @@ export function Regions() {
               with the region it ran from. Checks run as often as every 30 seconds.
             </p>
             <p className="uf-section-lede">
-              Comparing regions shows whether a failure is everywhere or only in one place.
+              The regional comparison below uses sample data to show what each check records.
             </p>
           </div>
         </div>

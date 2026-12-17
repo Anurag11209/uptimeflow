@@ -6,11 +6,12 @@
  *    schema but has no probe, so it is not offered or mentioned), and the
  *    shortest interval is INTERVAL_OPTIONS (lib/monitor-form.ts);
  *  - alert channels are OFFERED_CHANNEL_TYPES (lib/alert-channels.ts), never
- *    the UNDELIVERABLE_TYPES the worker has no transport for; the escalation
- *    engine emails on-call responders until someone acknowledges;
+ *    the UNDELIVERABLE_TYPES the worker has no transport for;
  *  - a public status page (app/status/[slug]) shows components, 90 days of
- *    uptime, active incidents, maintenance, past incidents and an email
- *    subscription;
+ *    uptime, active incidents, maintenance and past incidents;
+ *  - escalation emails to on-call responders and the status page's email
+ *    subscription go unmentioned: neither email is sent today
+ *    (components/home/incident-flow.tsx says why);
  *  - sign-up asks for a name, email and password, and a new organization
  *    starts on the Free plan.
  */
@@ -25,13 +26,13 @@ export const HOME_FAQ = [
     id: "alerts",
     question: "Where do alerts go?",
     answer:
-      "To the channels you attach to each monitor: email, Slack, Discord or your own webhook. Add an escalation policy and Uptime Flow also emails whoever is on call, moving to the next step if nobody acknowledges. The same channels hear when the monitor recovers.",
+      "To the channels you attach to each monitor: email, Slack, Discord or your own webhook. The same channels hear when the monitor recovers.",
   },
   {
     id: "status-page",
     question: "What can customers see on a status page?",
     answer:
-      "The current status of each component, 90 days of uptime, active incidents, scheduled maintenance and past incidents. Components linked to a monitor update on their own. Incident updates come from your team, and visitors can subscribe to get them by email.",
+      "The current status of each component, 90 days of uptime, active incidents, scheduled maintenance and past incidents. Components linked to a monitor update on their own, and incident updates come from your team.",
   },
   {
     id: "card",
