@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@backend-uptime/db";
-import { enqueueEmail, type EmailJob, type EmailQueue } from "@backend-uptime/notifications";
+import { emailJobId, enqueueEmail, type EmailJob, type EmailQueue } from "@backend-uptime/notifications";
 import type { Logger } from "../telemetry.js";
 import type { StatusNotifier } from "./status-page.service.js";
 
@@ -34,7 +34,7 @@ export function createStatusNotifier(deps: {
       try {
         const job: EmailJob = { template: "status_subscribe_confirm", to: email, pageName, confirmUrl };
         // Idempotent on the confirm token embedded in the URL.
-        const jobId = `status-confirm:${confirmUrl.split("token=")[1] ?? email}`;
+        const jobId = emailJobId("status-confirm", confirmUrl.split("token=")[1] ?? email);
         await enqueueEmail(emailQueue, job, { jobId });
       } catch (err) {
         logger.error({ err, email }, "status verification email enqueue failed");
@@ -65,7 +65,7 @@ export function createStatusNotifier(deps: {
               unsubscribeUrl: `${publicUrl}/unsubscribe?token=${sub.unsubscribeToken}`,
             };
             // One job per (update, subscriber): replays/duplicates collapse.
-            const jobId = `status-incident:${input.phase}:${input.incidentId}:${input.updateId}:${sub.id}`;
+            const jobId = emailJobId("status-incident", input.phase, input.incidentId, input.updateId, sub.id);
             return enqueueEmail(emailQueue, job, { jobId });
           }),
         );
