@@ -59,6 +59,17 @@ export interface MockPrismaOptions {
   maintenance?: boolean;
   openIncident?: { id: string; startedAt: Date } | null;
   monitorRow?: Record<string, unknown> | null;
+  /**
+   * The monitor state the pipeline's row lock reads, as committed by earlier
+   * checks. Omitted: no row comes back and the pipeline goes on from the
+   * snapshot it was given, which is what most tests set up.
+   */
+  lockedMonitor?: { health: string; consecutiveFailures: number; consecutiveSuccesses: number };
+  /**
+   * Rows the conditional resolve updates (default 1). 0 is a resolve that
+   * lost to someone else's, such as a manual resolve in the API.
+   */
+  resolveCount?: number;
   /** Number of recent incidents detectFlapping sees (>= FLAP_THRESHOLD ⇒ flapping). */
   incidentCount?: number;
   /** Stored windows, filtered by the pipeline's own query (overrides `maintenance`). */
@@ -146,7 +157,14 @@ export function mockPrisma(options: MockPrismaOptions = {}): {
     audits: [],
   };
 
-  const prisma = {
+  const prisma: Record<string, unknown> = {
+    // The pipeline's state step: one interactive transaction. The fake runs it
+    // on the same recorder, so writes made inside it are captured as well.
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
+    // The step's idle-in-transaction limit, set before it takes the lock.
+    $executeRaw: async () => 1,
+    // The row lock (SELECT … FOR NO KEY UPDATE) on the monitor.
+    $queryRaw: async () => (options.lockedMonitor ? [options.lockedMonitor] : []),
     maintenanceWindow: {
       findFirst: async ({ where }: { where: MaintenanceWhere }) => {
         if (options.maintenanceWindows) {
@@ -180,6 +198,11 @@ export function mockPrisma(options: MockPrismaOptions = {}): {
         writes.incidentUpdates.push({ where, data });
         return {};
       },
+      updateMany: async ({ where, data }: { where: unknown; data: Record<string, unknown> }) => {
+        const count = options.resolveCount ?? 1;
+        if (count > 0) writes.incidentUpdates.push({ where, data });
+        return { count };
+      },
     },
     incidentEvent: {
       create: async ({ data }: { data: Record<string, unknown> }) => {
@@ -193,7 +216,7 @@ export function mockPrisma(options: MockPrismaOptions = {}): {
         return {};
       },
     },
-  } as unknown as PrismaClient;
+  };
 
-  return { prisma, writes };
+  return { prisma: prisma as unknown as PrismaClient, writes };
 }
