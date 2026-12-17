@@ -3,8 +3,8 @@ import type { AuditEvent } from "@backend-uptime/shared";
 import type { AlertDispatcher } from "./alerting/dispatcher.js";
 import type { IntegrationDispatcher } from "./integrations/dispatcher.js";
 import type { EscalationStarter } from "./escalation/engine.js";
-import type { StatusNoticePublisher } from "./status-notices.js";
-import { detectFlapping } from "./flapping.js";
+import type { StatusNoticePublisher, StatusNoticeResult } from "./status-notices.js";
+import { detectFlapping, FLAPPING_SUPPRESSED } from "./flapping.js";
 import { DEFAULT_REGION } from "./queues.js";
 import { transition, type MonitorState } from "./state-machine.js";
 import type { AssertionDef, MonitorSnapshot, ProbeOutcome } from "./types.js";
@@ -30,7 +30,10 @@ export interface ProcessOptions {
   escalation?: EscalationStarter;
   /**
    * Optional automatic public notices (status pages that opted in). Called on
-   * open and resolve; idempotent, so duplicate or concurrent calls are safe.
+   * open, on resolve, and on every check that leaves the monitor down under an
+   * incident that is already open, so an opening notice whose publish failed
+   * is written by a later check. Idempotent, so repeated or concurrent calls
+   * are safe.
    */
   statusNotices?: StatusNoticePublisher;
   logger?: PipelineLogger;
@@ -237,22 +240,25 @@ async function dispatchIntegration(
  * Best-effort automatic public notices — like the integration fan-out, a
  * failure here is logged and never fails a check (the incident and its alerts
  * already stand). The publisher is idempotent, which is what makes calling it
- * again from a retried or concurrent check harmless.
+ * again from a later, retried or concurrent check harmless. Null when there is
+ * no publisher or the call failed.
  */
 async function publishStatusNotices(
   opts: ProcessOptions,
   kind: "opened" | "resolved",
   ctx: { incidentId: string; monitorId: string },
-): Promise<void> {
-  if (!opts.statusNotices) return;
+): Promise<StatusNoticeResult | null> {
+  if (!opts.statusNotices) return null;
   try {
-    if (kind === "opened") await opts.statusNotices.incidentOpened(ctx.incidentId);
-    else await opts.statusNotices.incidentResolved(ctx.incidentId);
+    return kind === "opened"
+      ? await opts.statusNotices.incidentOpened(ctx.incidentId)
+      : await opts.statusNotices.incidentResolved(ctx.incidentId);
   } catch (err) {
     opts.logger?.warn(
       { ...ctx, kind, err: err instanceof Error ? err.message : String(err) },
       "status notice publish failed",
     );
+    return null;
   }
 }
 
@@ -297,6 +303,13 @@ async function resolveIncident(prisma: PrismaClient, monitorId: string, now: Dat
  *   4. opens/resolves the incident, appends timeline events, audits the change,
  *      and fans alerts out to the monitor's channels — deduplicating when the
  *      monitor is flapping (alert suppressed, incident still recorded).
+ *
+ * Automatic status notices go last, after the people who respond have been
+ * told, and add one rule: a check that leaves the monitor down under an
+ * incident that is already open asks for that incident's opening notice
+ * again. The opening check published it best-effort, after saving the monitor
+ * down, so no later check (nor the job's own retry) opens the incident again
+ * to retry it.
  *
  * Maintenance windows with suppressAlerts force MAINTENANCE and skip incidents.
  * All writes carry the monitor's organizationId, preserving tenant isolation.
@@ -369,7 +382,7 @@ export async function processCheckResult(
       if (flapping) {
         // Alert deduplication: record the incident but suppress the notification.
         await addEvent(prisma, incidentId, "STATUS_CHANGED", "Flapping detected — alert suppressed.", now, {
-          flapping: true,
+          ...FLAPPING_SUPPRESSED,
         });
         await writeAudit(prisma, {
           organizationId: monitor.organizationId,
@@ -432,10 +445,11 @@ export async function processCheckResult(
       }
     } else if (!flapping && opts.statusNotices) {
       // The incident already exists: another region opened it a moment ago, or
-      // this is a retry of a check that opened it and then failed. Alerts must
-      // not repeat, but the notice publisher is idempotent, so make sure the
-      // open incident's notice exists (a retry may be the only chance to write
-      // it if the first attempt died before publishing).
+      // the outage outlived a pause (resuming resets the monitor's health while
+      // its incident stays open). Alerts must not repeat, but the notice
+      // publisher is idempotent, so make sure the open incident's notice
+      // exists. A retried job, or any later check, finds the monitor already
+      // down and asks below instead.
       const existing = await findOpenIncidentId(prisma, monitor.id);
       if (existing) await publishStatusNotices(opts, "opened", { incidentId: existing, monitorId: monitor.id });
     }
@@ -469,11 +483,32 @@ export async function processCheckResult(
       await publishStatusNotices(opts, "resolved", { incidentId, monitorId: monitor.id });
       opts.logger?.info({ monitorId: monitor.id, incidentId, alertsEnqueued }, "monitor recovered");
     }
-  } else if (decision.changed && decision.state === "DOWN") {
-    // RECOVERING → DOWN: the open incident persists; note the relapse.
-    incidentId = await findOpenIncidentId(prisma, monitor.id);
-    if (incidentId) {
-      await addEvent(prisma, incidentId, "STATUS_CHANGED", "Still failing during recovery.", now);
+  } else if (decision.state === "DOWN") {
+    // Still down, or down again after a recovery attempt, under the incident
+    // an earlier check opened.
+    const relapsed = decision.changed;
+    const ongoing = relapsed || opts.statusNotices ? await findOpenIncidentId(prisma, monitor.id) : null;
+    if (ongoing && relapsed) {
+      // RECOVERING → DOWN: the open incident persists; note the relapse.
+      incidentId = ongoing;
+      await addEvent(prisma, ongoing, "STATUS_CHANGED", "Still failing during recovery.", now);
+    }
+    if (ongoing && opts.statusNotices) {
+      // The check that opened this incident published its notice after the
+      // fact, best-effort: if the publish failed, or the worker stopped first,
+      // nothing retries it, since that check had already saved the monitor
+      // down. So every check that finds the outage still going asks again. The
+      // publisher writes only the notices that are missing, never for an
+      // incident opened while flapping, and does reads only when there is
+      // nothing to do. Alerts are not repeated: they belong to the check that
+      // opened the incident.
+      const repaired = await publishStatusNotices(opts, "opened", { incidentId: ongoing, monitorId: monitor.id });
+      if (repaired && repaired.published > 0) {
+        opts.logger?.warn(
+          { monitorId: monitor.id, incidentId: ongoing, published: repaired.published },
+          "published an opening status notice that an earlier check missed",
+        );
+      }
     }
   }
 

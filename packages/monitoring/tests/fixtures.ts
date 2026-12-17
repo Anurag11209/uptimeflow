@@ -64,7 +64,8 @@ export interface MockPrismaOptions {
   incidentCount?: number;
   /**
    * incident.create fails on the unique (monitorId, fingerprint) index, as it
-   * does when another region or an earlier attempt already opened the incident.
+   * does when another region already opened the incident, or when an outage
+   * outlived a pause (resuming resets the monitor's health, not its incident).
    */
   incidentCreateConflict?: boolean;
   /** Stored windows, filtered by the pipeline's own query (overrides `maintenance`). */

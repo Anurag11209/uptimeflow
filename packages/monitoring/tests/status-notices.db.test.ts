@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPrisma, type PrismaClient } from "@backend-uptime/db";
 import {
+  FLAPPING_SUPPRESSED,
   STATUS_NOTICE_RECONCILE_GRACE_MS,
   autoNoticeCopy,
   createStatusNoticePublisher,
@@ -216,6 +217,68 @@ describeDb("automatic status notices (PostgreSQL)", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]!.updates).toHaveLength(1);
     expect(events.filter((e) => e.phase === "opened")).toHaveLength(1);
+  });
+
+  it("asked again on every check of the outage, writes nothing once the notice exists (reads only)", async () => {
+    const m = await monitor();
+    const p = await page({ auto: true });
+    await component(p, "Search", m);
+    const { notifier, events } = spyNotifier();
+    const publisher = createStatusNoticePublisher({ prisma, notifier });
+    const incidentId = await openIncident(m);
+    expect(await publisher.incidentOpened(incidentId)).toEqual({ published: 1, resolved: 0, alreadyDone: 0 });
+
+    // From here on, count every insert attempted on the page's notices. A
+    // repeated call that tried one would lose on the unique index each time:
+    // a rolled-back insert and an error in the database's log per check.
+    const counter = `${RUN}_ins${++seq}`;
+    await prisma.$executeRawUnsafe(`CREATE SEQUENCE ${counter}_seq`);
+    await prisma.$executeRawUnsafe(`
+      CREATE FUNCTION ${counter}_fn() RETURNS trigger LANGUAGE plpgsql AS $fn$
+      BEGIN
+        IF NEW."statusPageId" = '${p}'::uuid THEN
+          PERFORM nextval('${counter}_seq');
+        END IF;
+        RETURN NEW;
+      END
+      $fn$`);
+    await prisma.$executeRawUnsafe(
+      `CREATE TRIGGER ${counter}_trg BEFORE INSERT ON "status_page_incidents" FOR EACH ROW EXECUTE FUNCTION ${counter}_fn()`,
+    );
+    try {
+      for (let i = 0; i < 3; i++) {
+        expect(await publisher.incidentOpened(incidentId)).toEqual({ published: 0, resolved: 0, alreadyDone: 1 });
+      }
+      const [counted] = await prisma.$queryRawUnsafe<Array<{ attempts: bigint }>>(
+        `SELECT CASE WHEN is_called THEN last_value ELSE 0 END AS attempts FROM ${counter}_seq`,
+      );
+      expect(Number(counted!.attempts)).toBe(0);
+    } finally {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${counter}_trg ON "status_page_incidents"`);
+      await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${counter}_fn()`);
+      await prisma.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${counter}_seq`);
+    }
+    expect(await noticesOn(p)).toHaveLength(1);
+    expect(events.filter((e) => e.phase === "opened")).toHaveLength(1);
+  });
+
+  it("publishes nothing, however often asked, for an incident opened while its monitor was flapping", async () => {
+    const m = await monitor();
+    const p = await page({ auto: true });
+    await component(p, "Search", m);
+    const { notifier, events } = spyNotifier();
+    const publisher = createStatusNoticePublisher({ prisma, notifier });
+    const incidentId = await openIncident(m);
+    // What the pipeline writes with an incident it opens while the monitor flaps.
+    await prisma.incidentEvent.create({
+      data: { incidentId, type: "STATUS_CHANGED", message: "Flapping detected — alert suppressed.", metadata: { ...FLAPPING_SUPPRESSED } },
+    });
+
+    for (let i = 0; i < 3; i++) {
+      expect(await publisher.incidentOpened(incidentId)).toEqual({ published: 0, resolved: 0, alreadyDone: 0 });
+    }
+    expect(await noticesOn(p)).toEqual([]);
+    expect(events).toEqual([]);
   });
 
   it("applies concurrent and repeated recoveries once", async () => {

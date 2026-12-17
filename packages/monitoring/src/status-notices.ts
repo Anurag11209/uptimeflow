@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@backend-uptime/db";
 import { emailJobId, enqueueEmail, type EmailJob, type EmailQueue } from "@backend-uptime/notifications";
+import { openedWhileFlapping } from "./flapping.js";
 
 /**
  * Automatic written incident notices (opt-in per status page).
@@ -25,6 +26,13 @@ import { emailJobId, enqueueEmail, type EmailJob, type EmailQueue } from "@backe
  * appends updates; it never rewrites a title or an update body. A notice
  * somebody already resolved by hand gets no second resolution, and one somebody
  * reopened after the automatic resolution stays open.
+ *
+ * Opening is durable. The check that opens the incident publishes best-effort
+ * (a failure there never fails a check), and no later check opens the same
+ * incident again. So every check that finds the monitor still down under the
+ * open incident calls `incidentOpened` again (pipeline.ts): pages that already
+ * carry the notice are skipped with reads alone, a missing one is written,
+ * and an incident opened while its monitor was flapping publishes nothing.
  *
  * Resolution is durable. The recovery resolves its notices best-effort (a
  * failure there never fails a check), and a retried or later check reloads a
@@ -129,7 +137,13 @@ export interface StatusNoticeResult {
 }
 
 export interface StatusNoticePublisher {
-  /** A monitor incident opened: publish one notice per opted-in page. */
+  /**
+   * A monitor incident is open: publish its notice on each opted-in page that
+   * lacks one. Called by the check that opened it, and again by every later
+   * check that finds the monitor still down under it; idempotent and, when
+   * nothing is missing, reads only. Publishes nothing for an incident that is
+   * resolved or that was opened while its monitor was flapping.
+   */
   incidentOpened(incidentId: string): Promise<StatusNoticeResult>;
   /** A monitor incident resolved: resolve the notices it published. */
   incidentResolved(incidentId: string): Promise<StatusNoticeResult>;
@@ -311,6 +325,25 @@ export function createStatusNoticePublisher(deps: {
         page.names.push(c.name);
         pages.set(c.statusPage.id, page);
       }
+      if (pages.size === 0) return result;
+
+      // Pages that already carry this incident's notice: written by an earlier
+      // call (the opening check, or a later check of the same outage) or by a
+      // concurrent one. Skipping them keeps the call that every check of an
+      // ongoing outage makes to reads only. Calls that race past this still
+      // meet on the unique index below.
+      const existing = await prisma.statusPageIncident.findMany({
+        where: { sourceIncidentId: incident.id, statusPageId: { in: [...pages.keys()] } },
+        select: { statusPageId: true },
+      });
+      for (const { statusPageId } of existing) {
+        if (pages.delete(statusPageId)) result.alreadyDone++;
+      }
+      if (pages.size === 0) return result;
+
+      // An incident opened while its monitor was flapping paged nobody, so it
+      // announces nothing either, however often a later check asks.
+      if (await openedWhileFlapping(prisma, incident.id)) return result;
 
       for (const page of pages.values()) {
         const copy = autoNoticeCopy(page.names);
@@ -356,13 +389,11 @@ export function createStatusNoticePublisher(deps: {
       // written; it would then have found nothing to resolve. Re-read the
       // incident AFTER our inserts committed: if it is resolved now, resolve
       // here. (Either the recovery saw our notice, or we see its resolution.)
-      if (pages.size > 0) {
-        const fresh = await prisma.incident.findUnique({ where: { id: incident.id }, select: { status: true } });
-        if (fresh?.status === "RESOLVED") {
-          const late = await resolveNotices(incident.id);
-          result.resolved += late.resolved;
-          result.alreadyDone += late.alreadyDone;
-        }
+      const fresh = await prisma.incident.findUnique({ where: { id: incident.id }, select: { status: true } });
+      if (fresh?.status === "RESOLVED") {
+        const late = await resolveNotices(incident.id);
+        result.resolved += late.resolved;
+        result.alreadyDone += late.alreadyDone;
       }
       return result;
     },

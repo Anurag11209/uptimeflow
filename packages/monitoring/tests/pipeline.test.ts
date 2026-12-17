@@ -310,7 +310,7 @@ describe("automatic status notices", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("on a duplicate open (other region / retried job) re-asserts the existing incident's notice without re-alerting", async () => {
+  it("on a duplicate open (another region, or an outage that outlived a pause) re-asserts the existing incident's notice without re-alerting", async () => {
     const { prisma, writes } = mockPrisma({
       incidentCreateConflict: true,
       openIncident: { id: "inc_existing", startedAt: new Date(Date.now() - 5_000) },
@@ -321,8 +321,8 @@ describe("automatic status notices", () => {
     expect(r.transition).toBeNull(); // this event did not open it
     expect(writes.incidentCreates).toHaveLength(0);
     expect(alertCalls).toHaveLength(0);
-    // The publisher is idempotent; calling it again is how a retry repairs a
-    // notice the first attempt died before writing.
+    // The publisher is idempotent, so the colliding check can make sure the
+    // open incident's notice exists without writing a second one.
     expect(calls).toEqual([{ kind: "opened", incidentId: "inc_existing" }]);
   });
 
@@ -333,6 +333,106 @@ describe("automatic status notices", () => {
     expect(r.transition).toBe("down");
     expect(writes.incidentCreates).toHaveLength(1);
     expect(calls).toHaveLength(1);
+  });
+
+  // An earlier check opened the incident and saved the monitor down: what
+  // every later check of the outage, and a retry of the opening job, loads.
+  const existing = () => ({ id: "inc_existing", startedAt: new Date(Date.now() - 5_000) });
+
+  it("asks again for the opening notice when the monitor is already down under its incident, without re-alerting", async () => {
+    const { prisma, writes } = mockPrisma({ openIncident: existing() });
+    const { alerts, calls: alertCalls } = spyDispatcher();
+    const { statusNotices, calls } = spyStatusNotices();
+    const warnings: string[] = [];
+    const logger = { info: () => undefined, warn: (_: unknown, message: string) => void warnings.push(message) };
+    const r = await processCheckResult(prisma, snap({ health: "DOWN", consecutiveFailures: 1 }), down, {
+      region: REGION,
+      alerts,
+      statusNotices,
+      logger,
+    });
+    expect(r).toMatchObject({ transition: null, newHealth: "DOWN", incidentId: null });
+    expect(writes.incidentCreates).toHaveLength(0);
+    expect(alertCalls).toHaveLength(0);
+    // The publisher is idempotent; calling it again is how a later check
+    // repairs a notice the opening check failed to write.
+    expect(calls).toEqual([{ kind: "opened", incidentId: "inc_existing" }]);
+    // The spy reports one notice written: logged as a repair.
+    expect(warnings).toContain("published an opening status notice that an earlier check missed");
+  });
+
+  it("asks again on every check while the outage goes on, never alerting again", async () => {
+    const { prisma } = mockPrisma({ openIncident: existing() });
+    const { alerts, calls: alertCalls } = spyDispatcher();
+    const { statusNotices, calls } = spyStatusNotices();
+    for (let i = 0; i < 3; i++) {
+      await processCheckResult(prisma, snap({ health: "DOWN", consecutiveFailures: 4 + i }), down, {
+        region: REGION,
+        alerts,
+        statusNotices,
+      });
+    }
+    expect(calls).toEqual(Array(3).fill({ kind: "opened", incidentId: "inc_existing" }));
+    expect(alertCalls).toHaveLength(0);
+  });
+
+  it("asks again after a relapse, alongside the relapse event", async () => {
+    const { prisma, writes } = mockPrisma({ openIncident: existing() });
+    const { alerts, calls: alertCalls } = spyDispatcher();
+    const { statusNotices, calls } = spyStatusNotices();
+    const r = await processCheckResult(prisma, snap({ health: "RECOVERING" }), down, { region: REGION, alerts, statusNotices });
+    expect(r).toMatchObject({ newHealth: "DOWN", transition: null, incidentId: "inc_existing" });
+    expect(writes.incidentEvents.some((e) => e.type === "STATUS_CHANGED")).toBe(true);
+    expect(alertCalls).toHaveLength(0);
+    expect(calls).toEqual([{ kind: "opened", incidentId: "inc_existing" }]);
+  });
+
+  it("never fails the check when asking again fails", async () => {
+    const { prisma, writes } = mockPrisma({ openIncident: existing() });
+    const { statusNotices, calls } = spyStatusNotices({ fail: true });
+    const r = await processCheckResult(prisma, snap({ health: "DOWN", consecutiveFailures: 1 }), down, {
+      region: REGION,
+      statusNotices,
+    });
+    expect(r).toMatchObject({ transition: null, newHealth: "DOWN" });
+    expect(writes.monitorUpdates).toHaveLength(1);
+    expect(calls).toEqual([{ kind: "opened", incidentId: "inc_existing" }]);
+  });
+
+  it("asks nothing while the monitor recovers, under maintenance, or with no incident open", async () => {
+    const { statusNotices, calls } = spyStatusNotices();
+    const recovering = mockPrisma({ openIncident: existing() });
+    const r = await processCheckResult(recovering.prisma, snap({ health: "DOWN", successThreshold: 2 }), up, {
+      region: REGION,
+      statusNotices,
+    });
+    expect(r.newHealth).toBe("RECOVERING");
+
+    const maintenance = mockPrisma({ maintenance: true, openIncident: existing() });
+    const m = await processCheckResult(maintenance.prisma, snap({ health: "DOWN" }), down, { region: REGION, statusNotices });
+    expect(m.newHealth).toBe("MAINTENANCE");
+
+    const none = mockPrisma({ openIncident: null });
+    const n = await processCheckResult(none.prisma, snap({ health: "DOWN", consecutiveFailures: 1 }), down, {
+      region: REGION,
+      statusNotices,
+    });
+    expect(n.newHealth).toBe("DOWN");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("looks up no incident for a still-down check when no publisher is configured", async () => {
+    const { prisma } = mockPrisma({ openIncident: existing() });
+    const incident = (prisma as unknown as { incident: { findFirst: (...args: unknown[]) => Promise<unknown> } }).incident;
+    const findFirst = incident.findFirst;
+    let lookups = 0;
+    incident.findFirst = async (...args: unknown[]) => {
+      lookups++;
+      return findFirst(...args);
+    };
+    const r = await processCheckResult(prisma, snap({ health: "DOWN", consecutiveFailures: 1 }), down, { region: REGION });
+    expect(r.newHealth).toBe("DOWN");
+    expect(lookups).toBe(0);
   });
 
   it("recordHeartbeat resolves the notice of the outage a ping ends", async () => {
