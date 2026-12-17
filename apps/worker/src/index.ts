@@ -34,18 +34,24 @@ import {
   createScheduler,
   createStatusNoticeEmailNotifier,
   createStatusNoticePublisher,
+  createStatusNoticeReconcileProcessor,
+  createStatusNoticeReconcileQueue,
+  createStatusNoticeReconcileScheduler,
+  createStatusNoticeReconciler,
   discordAlertTransport,
   msTeamsAlertTransport,
   slackAlertTransport,
   telegramAlertTransport,
   webhookAlertTransport,
   INTEGRATION_QUEUE_NAME,
+  STATUS_NOTICE_RECONCILE_QUEUE_NAME,
   type AlertJobData,
   type CheckJobData,
   type EscalationJobData,
   type IntegrationJobData,
   type RollupJobData,
   type SchedulableQueue,
+  type StatusNoticeReconcileJobData,
 } from "@backend-uptime/monitoring";
 import {
   QUEUE_NAMES,
@@ -305,10 +311,42 @@ if (env.MONITORING_ENABLED) {
   // goes through the same queue and templates as a manually published notice.
   const statusNoticeEmailQueue = createEmailQueue(queueConnection);
   closers.push(() => statusNoticeEmailQueue.close());
-  const statusNotices = createStatusNoticePublisher({
+  const statusNoticeNotifier = createStatusNoticeEmailNotifier({
     prisma,
-    notifier: createStatusNoticeEmailNotifier({ prisma, emailQueue: statusNoticeEmailQueue, webUrl: env.WEB_URL, logger }),
+    emailQueue: statusNoticeEmailQueue,
+    webUrl: env.WEB_URL,
     logger,
+  });
+  const statusNotices = createStatusNoticePublisher({ prisma, notifier: statusNoticeNotifier, logger });
+
+  // The recovery resolves its notices best-effort, and a retried or later
+  // check reloads a monitor that is already up, so it never resolves them
+  // again. A periodic reconciliation pass completes what it missed, exactly
+  // once (same claim, index and email job ids). Queue-driven like the rollup,
+  // so N replicas still run one pass per tick.
+  const reconciler = createStatusNoticeReconciler({ prisma, notifier: statusNoticeNotifier, logger });
+  const reconcileQueue = createStatusNoticeReconcileQueue(queueConnection);
+  const reconcileWorkerConnection = createMonitorConnection(env.REDIS_URL);
+  const reconcileWorker = new Worker<StatusNoticeReconcileJobData>(
+    STATUS_NOTICE_RECONCILE_QUEUE_NAME,
+    createStatusNoticeReconcileProcessor({ reconciler, logger }),
+    // Serial: one pass at a time.
+    { connection: reconcileWorkerConnection, concurrency: 1, stalledInterval: 30_000, maxStalledCount: 2 },
+  );
+  reconcileWorker.on("ready", () =>
+    logger.info({ queue: STATUS_NOTICE_RECONCILE_QUEUE_NAME }, "status notice reconcile worker ready"),
+  );
+  reconcileWorker.on("failed", (job, err) =>
+    logger.error({ jobId: job?.id, err: err.message }, "status notice reconcile job failed"),
+  );
+  reconcileWorker.on("error", (err) => logger.error({ err }, "status notice reconcile worker error"));
+  void createStatusNoticeReconcileScheduler({ queue: reconcileQueue, logger })
+    .ensure()
+    .catch((err) => logger.error({ err }, "status notice reconcile scheduler registration failed"));
+  closers.push(async () => {
+    await reconcileWorker.close();
+    await reconcileQueue.close();
+    await reconcileWorkerConnection.quit().catch(() => reconcileWorkerConnection.disconnect());
   });
 
   const processCheck = createCheckProcessor({ prisma, alerts, integrations, escalation, statusNotices, logger });

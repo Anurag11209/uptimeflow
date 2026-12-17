@@ -26,6 +26,14 @@ import { emailJobId, enqueueEmail, type EmailJob, type EmailQueue } from "@backe
  * somebody already resolved by hand gets no second resolution, and one somebody
  * reopened after the automatic resolution stays open.
  *
+ * Resolution is durable. The recovery resolves its notices best-effort (a
+ * failure there never fails a check), and a retried or later check reloads a
+ * monitor that is already up, so it never sees the recovery again. A notice
+ * whose resolution was lost that way is completed by the reconciler
+ * (`createStatusNoticeReconciler`, run periodically by the worker), which uses
+ * the same claim, unique index and email job ids — so across both paths a
+ * notice is resolved, and its subscribers told, exactly once.
+ *
  * Public copy is built from the components' public names and fixed wording. The
  * monitor's own name, its target URL, the raw probe error and any internal
  * incident notes never reach these strings.
@@ -133,14 +141,25 @@ function isUniqueViolation(err: unknown): boolean {
 
 const empty = (): StatusNoticeResult => ({ published: 0, resolved: 0, alreadyDone: 0 });
 
-export function createStatusNoticePublisher(deps: {
+/** An automatic notice as the resolvers read it. */
+interface ResolvableNotice {
+  id: string;
+  title: string;
+  statusPage: { id: string; slug: string; name: string };
+}
+
+/**
+ * Resolving a notice, shared by the publisher (at the recovery) and the
+ * reconciler (afterwards), so both write the same resolution, claim it the same
+ * way and email subscribers under the same job ids.
+ */
+function noticeResolution(deps: {
   prisma: PrismaClient;
   notifier?: StatusNoticeNotifier;
   logger?: StatusNoticeLogger;
-  now?: () => Date;
-}): StatusNoticePublisher {
-  const { prisma, notifier, logger } = deps;
-  const now = deps.now ?? (() => new Date());
+  now: () => Date;
+}) {
+  const { prisma, notifier, logger, now } = deps;
 
   async function notify(event: StatusNoticeEvent): Promise<void> {
     if (!notifier) return;
@@ -152,72 +171,6 @@ export function createStatusNoticePublisher(deps: {
         "status notice subscriber notification failed",
       );
     }
-  }
-
-  /** Resolve every unresolved automatic notice of a resolved monitor incident. */
-  async function resolveNotices(incidentId: string): Promise<StatusNoticeResult> {
-    const result = empty();
-    const notices = await prisma.statusPageIncident.findMany({
-      where: { sourceIncidentId: incidentId, statusPage: { deletedAt: null } },
-      orderBy: { createdAt: "asc" },
-      select: {
-        id: true,
-        title: true,
-        status: true,
-        statusPage: { select: { id: true, slug: true, name: true } },
-      },
-    });
-
-    for (const notice of notices) {
-      if (notice.status === "RESOLVED") {
-        result.alreadyDone++;
-        continue;
-      }
-      const subject =
-        subjectOfTitle(notice.title) ?? joinComponentNames(await componentNamesFor(notice.statusPage.id, incidentId));
-      const body = copyFor(subject).resolvedBody;
-      const resolvedAt = now();
-      let updateId: string | null = null;
-      try {
-        updateId = await prisma.$transaction(async (tx) => {
-          // Claim: only a notice that is still open. A concurrent resolver blocks
-          // on the row lock here and then matches nothing.
-          const claimed = await tx.statusPageIncident.updateMany({
-            where: { id: notice.id, status: { not: "RESOLVED" } },
-            data: { status: "RESOLVED", resolvedAt },
-          });
-          if (claimed.count === 0) return null;
-          // Unique (incidentId, automation): if automation already resolved this
-          // notice once and a person reopened it, this throws and the claim
-          // above rolls back — their reopening stands.
-          const update = await tx.statusPageIncidentUpdate.create({
-            data: { incidentId: notice.id, status: "RESOLVED", body, automation: "RESOLVED", createdAt: resolvedAt },
-            select: { id: true },
-          });
-          return update.id;
-        });
-      } catch (err) {
-        if (!isUniqueViolation(err)) throw err;
-        updateId = null;
-      }
-      if (!updateId) {
-        result.alreadyDone++;
-        continue;
-      }
-      result.resolved++;
-      await notify({
-        statusPageId: notice.statusPage.id,
-        pageSlug: notice.statusPage.slug,
-        pageName: notice.statusPage.name,
-        noticeId: notice.id,
-        updateId,
-        title: notice.title,
-        phase: "resolved",
-        statusLabel: "RESOLVED",
-        body,
-      });
-    }
-    return result;
   }
 
   /**
@@ -241,6 +194,91 @@ export function createStatusNoticePublisher(deps: {
       select: { name: true },
     });
     return rows.map((r) => r.name);
+  }
+
+  /**
+   * Resolve one automatic notice of a resolved monitor incident, at most once.
+   * Returns the id of the resolution it wrote, or null when there was nothing
+   * to do (already resolved — by automation, a person or a concurrent
+   * resolver — or resolved by automation once and reopened by a person).
+   * Subscribers are told only by the call that wrote the resolution.
+   */
+  async function resolveOne(notice: ResolvableNotice, incidentId: string): Promise<string | null> {
+    const subject =
+      subjectOfTitle(notice.title) ?? joinComponentNames(await componentNamesFor(notice.statusPage.id, incidentId));
+    const body = copyFor(subject).resolvedBody;
+    const resolvedAt = now();
+    let updateId: string | null;
+    try {
+      updateId = await prisma.$transaction(async (tx) => {
+        // Claim: only a notice that is still open. A concurrent resolver blocks
+        // on the row lock here and then matches nothing.
+        const claimed = await tx.statusPageIncident.updateMany({
+          where: { id: notice.id, status: { not: "RESOLVED" } },
+          data: { status: "RESOLVED", resolvedAt },
+        });
+        if (claimed.count === 0) return null;
+        // Unique (incidentId, automation): if automation already resolved this
+        // notice once and a person reopened it, this throws and the claim
+        // above rolls back — their reopening stands.
+        const update = await tx.statusPageIncidentUpdate.create({
+          data: { incidentId: notice.id, status: "RESOLVED", body, automation: "RESOLVED", createdAt: resolvedAt },
+          select: { id: true },
+        });
+        return update.id;
+      });
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      updateId = null;
+    }
+    if (updateId) {
+      await notify({
+        statusPageId: notice.statusPage.id,
+        pageSlug: notice.statusPage.slug,
+        pageName: notice.statusPage.name,
+        noticeId: notice.id,
+        updateId,
+        title: notice.title,
+        phase: "resolved",
+        statusLabel: "RESOLVED",
+        body,
+      });
+    }
+    return updateId;
+  }
+
+  return { notify, resolveOne };
+}
+
+export function createStatusNoticePublisher(deps: {
+  prisma: PrismaClient;
+  notifier?: StatusNoticeNotifier;
+  logger?: StatusNoticeLogger;
+  now?: () => Date;
+}): StatusNoticePublisher {
+  const { prisma, logger } = deps;
+  const now = deps.now ?? (() => new Date());
+  const { notify, resolveOne } = noticeResolution({ prisma, notifier: deps.notifier, logger, now });
+
+  /** Resolve every unresolved automatic notice of a resolved monitor incident. */
+  async function resolveNotices(incidentId: string): Promise<StatusNoticeResult> {
+    const result = empty();
+    const notices = await prisma.statusPageIncident.findMany({
+      where: { sourceIncidentId: incidentId, statusPage: { deletedAt: null } },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        statusPage: { select: { id: true, slug: true, name: true } },
+      },
+    });
+
+    for (const notice of notices) {
+      if (notice.status !== "RESOLVED" && (await resolveOne(notice, incidentId))) result.resolved++;
+      else result.alreadyDone++;
+    }
+    return result;
   }
 
   return {
@@ -331,6 +369,167 @@ export function createStatusNoticePublisher(deps: {
 
     async incidentResolved(incidentId) {
       return resolveNotices(incidentId);
+    },
+  };
+}
+
+/**
+ * How long after its monitor incident resolved a notice is left to the
+ * recovery's own resolution before the reconciler steps in. Keeps the two
+ * from racing in the normal case (they would still resolve it once), so what
+ * the reconciler logs is only what the recovery really missed.
+ */
+export const STATUS_NOTICE_RECONCILE_GRACE_MS = 30_000;
+
+export interface StatusNoticeReconcileResult {
+  /** Notices this pass resolved: the recovery's own resolution never happened. */
+  resolved: number;
+  /** Candidates a concurrent resolver (or a person) settled first. */
+  alreadyDone: number;
+  /** Candidates a person has written on since the incident resolved: theirs to close. */
+  leftToPeople: number;
+  /** Candidates whose resolution failed this pass; the next pass tries again. */
+  failed: number;
+}
+
+export interface StatusNoticeReconciler {
+  /**
+   * One pass over the automatic notices still open although their monitor
+   * incident is resolved and the monitor is up. Idempotent, so it can run as
+   * often as wanted, from any number of processes at once.
+   */
+  reconcile(options?: {
+    /** Only this organization's pages (tests, or a targeted run). Default: every page. */
+    organizationId?: string;
+  }): Promise<StatusNoticeReconcileResult>;
+}
+
+/**
+ * The durable path for resolving automatic notices.
+ *
+ * The recovery resolves its notices right after the incident, best-effort: a
+ * failure is logged and never fails the check, and if the process stops in
+ * between, nothing resumes it. A retried or later check cannot redo it either,
+ * because it reloads a monitor that is already up and so never sees the
+ * recovery again. The same happens when a person closes the incident by hand
+ * while the monitor is still down: the eventual recovery finds no open incident
+ * to resolve. Left alone, such a notice would stay open on the public page
+ * indefinitely. The database still says what is true, so a periodic pass finds
+ * these notices however the first attempt was lost.
+ *
+ * A notice is resolved only when all of these hold:
+ *   - its monitor incident is resolved, longer ago than the grace period;
+ *   - that incident's monitor is up now: the resolution says monitoring
+ *     confirmed the recovery, and the public page shows the component from the
+ *     same health, so the two can never contradict each other;
+ *   - automation has never resolved it (one a person reopened after the
+ *     automatic resolution stays open);
+ *   - no person has written on it since the incident resolved (they have taken
+ *     it over). A person's updates from during the outage are kept, and the
+ *     resolution is appended after them, as at the recovery.
+ * A notice a person resolved by hand is not open, so it is never touched.
+ *
+ * Exactly once: the claim, the unique (incidentId, automation) index and the
+ * subscriber email job ids are the publisher's, so however many passes run,
+ * concurrently or not, alongside a late or replayed recovery, a notice gets one
+ * automatic resolution and its subscribers one email.
+ */
+export function createStatusNoticeReconciler(deps: {
+  prisma: PrismaClient;
+  notifier?: StatusNoticeNotifier;
+  logger?: StatusNoticeLogger;
+  now?: () => Date;
+  /** Default STATUS_NOTICE_RECONCILE_GRACE_MS. */
+  graceMs?: number;
+  /** Candidates read per query. Default 100. */
+  pageSize?: number;
+  /** Bound on queries per pass; anything past it waits for a later pass. Default 10. */
+  maxPages?: number;
+}): StatusNoticeReconciler {
+  const { prisma, logger } = deps;
+  const now = deps.now ?? (() => new Date());
+  const graceMs = deps.graceMs ?? STATUS_NOTICE_RECONCILE_GRACE_MS;
+  const pageSize = deps.pageSize ?? 100;
+  const maxPages = deps.maxPages ?? 10;
+  const { resolveOne } = noticeResolution({ prisma, notifier: deps.notifier, logger, now });
+
+  return {
+    async reconcile(options = {}) {
+      const result: StatusNoticeReconcileResult = { resolved: 0, alreadyDone: 0, leftToPeople: 0, failed: 0 };
+      const resolvedBefore = new Date(now().getTime() - graceMs);
+      let before: string | undefined; // the last id of the previous page
+
+      for (let page = 0; page < maxPages; page++) {
+        const candidates = await prisma.statusPageIncident.findMany({
+          where: {
+            ...(before ? { id: { lt: before } } : {}),
+            status: { not: "RESOLVED" },
+            statusPage: {
+              deletedAt: null,
+              ...(options.organizationId ? { organizationId: options.organizationId } : {}),
+            },
+            sourceIncident: {
+              is: { status: "RESOLVED", resolvedAt: { lte: resolvedBefore }, monitor: { is: { health: "UP" } } },
+            },
+            updates: { none: { automation: "RESOLVED" } },
+          },
+          // Newest first (ids are UUIDv7): notices people took over stay candidates
+          // until they close them, so they collect at the old end, behind the bound.
+          orderBy: { id: "desc" },
+          take: pageSize,
+          select: {
+            id: true,
+            title: true,
+            sourceIncidentId: true,
+            sourceIncident: { select: { resolvedAt: true } },
+            statusPage: { select: { id: true, slug: true, name: true } },
+            // The latest update a person wrote: every update automation writes sets `automation`.
+            updates: {
+              where: { automation: null },
+              orderBy: { createdAt: "desc" },
+              take: 1,
+              select: { createdAt: true },
+            },
+          },
+        });
+
+        for (const notice of candidates) {
+          const incidentId = notice.sourceIncidentId;
+          const incidentResolvedAt = notice.sourceIncident?.resolvedAt;
+          if (!incidentId || !incidentResolvedAt) continue; // excluded by the query; keeps the types honest
+          const lastByPerson = notice.updates[0]?.createdAt;
+          if (lastByPerson && lastByPerson >= incidentResolvedAt) {
+            result.leftToPeople++;
+            continue;
+          }
+          try {
+            if (!(await resolveOne(notice, incidentId))) {
+              result.alreadyDone++;
+              continue;
+            }
+            result.resolved++;
+            logger?.info(
+              {
+                statusPageId: notice.statusPage.id,
+                noticeId: notice.id,
+                incidentId,
+                lagMs: now().getTime() - incidentResolvedAt.getTime(),
+              },
+              "status notice resolved by reconciliation",
+            );
+          } catch (err) {
+            result.failed++;
+            logger?.warn(
+              { noticeId: notice.id, incidentId, err: err instanceof Error ? err.message : String(err) },
+              "status notice reconciliation failed",
+            );
+          }
+        }
+
+        if (candidates.length < pageSize) break;
+        before = candidates[candidates.length - 1]!.id;
+      }
+      return result;
     },
   };
 }

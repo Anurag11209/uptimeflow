@@ -8,6 +8,7 @@ export * from "./flapping.js";
 export * from "./pipeline.js";
 export * from "./processor.js";
 export * from "./status-notices.js";
+export * from "./status-notice-reconcile.js";
 export * from "./alerting/index.js";
 export * from "./integrations/index.js";
 export * from "./oncall/resolve.js";
