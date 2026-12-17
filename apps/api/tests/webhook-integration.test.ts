@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import request from "supertest";
 import type { PrismaClient } from "@backend-uptime/db";
@@ -10,7 +11,9 @@ const row = {
   id: "wh_1",
   name: "Ops webhook",
   endpoint: "https://customer.example.com/uptimeflow",
-  secret: "whsec_abcdef0123456789abcdef01",
+  // Built per run in generateSecret()'s format: a committed whsec_ literal reads as a
+  // leaked Stripe webhook secret to secret scanners.
+  secret: `whsec_${randomBytes(24).toString("hex")}`,
   enabled: true,
   createdAt: new Date("2026-06-17T00:00:00Z"),
   updatedAt: new Date("2026-06-17T00:00:00Z"),
