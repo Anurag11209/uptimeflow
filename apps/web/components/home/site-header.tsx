@@ -20,7 +20,7 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-30 border-b border-line-soft bg-ink/80 backdrop-blur">
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center gap-3 px-4 sm:px-6">
-        <Link href="/" aria-label="UptimeFlow home" className="flex shrink-0 items-center gap-2.5">
+        <Link href="/" aria-label="Uptime Flow home" className="flex shrink-0 items-center gap-2.5">
           <LogoMark />
           <Wordmark className="text-base" />
         </Link>

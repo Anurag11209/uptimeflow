@@ -16,7 +16,7 @@ export function LogoMark({ className }: { className?: string }) {
   );
 }
 
-/** "UptimeFlow", with Flow in the brand colour. Reads as one word to a screen reader. */
+/** "Uptime Flow" — two words, with Flow in the brand colour. */
 export function Wordmark({ className }: { className?: string }) {
   return (
     <span
@@ -25,7 +25,7 @@ export function Wordmark({ className }: { className?: string }) {
         className,
       )}
     >
-      Uptime<span className="text-brand">Flow</span>
+      Uptime <span className="text-brand">Flow</span>
     </span>
   );
 }

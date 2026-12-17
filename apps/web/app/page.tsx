@@ -4,13 +4,14 @@ import { BarChart3, BellRing, Globe2, LayoutPanelTop, ShieldCheck } from "lucide
 import { LogoMark, Wordmark } from "@/components/brand/logo";
 import { DashboardDemo } from "@/components/home/dashboard-demo";
 import { SiteHeader } from "@/components/home/site-header";
+import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button-link";
 import { PulseLine } from "@/components/pulse-line";
 
 // The homepage carries the product name; the rest of the app still uses the
 // root layout's title template.
 export const metadata: Metadata = {
-  title: { absolute: "UptimeFlow · Uptime monitoring, incidents and status pages" },
+  title: { absolute: "Uptime Flow · Uptime monitoring, incidents and status pages" },
   description:
     "Multi-region uptime monitoring, incident management, on-call escalation and status pages for teams that cannot afford to be down.",
 };
@@ -127,9 +128,12 @@ export default function LandingPage() {
           <div className="mx-auto w-full max-w-6xl px-4 sm:px-6">
             <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
               <div>
-                <p className="font-[family-name:var(--font-display)] text-lg font-semibold text-text">
-                  Global Distributed Telemetry
-                </p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <p className="font-[family-name:var(--font-display)] text-lg font-semibold text-text">
+                    Global Distributed Telemetry
+                  </p>
+                  <Badge tone="brand">Sample data</Badge>
+                </div>
                 <p className="mt-1 text-xs text-muted">
                   Sub-second regional health probes running continuously across tier-1 edge nodes.
                 </p>
@@ -159,6 +163,11 @@ export default function LandingPage() {
                 </div>
               ))}
             </div>
+
+            {/* These figures are fixed in REGIONS above, not measured. */}
+            <p className="mt-4 text-xs text-muted">
+              Response times shown are sample values for illustration, not live measurements.
+            </p>
           </div>
         </section>
 
@@ -235,7 +244,7 @@ export default function LandingPage() {
               Sign Up
             </Link>
           </div>
-          <p>© {new Date().getFullYear()} UptimeFlow. All rights reserved.</p>
+          <p>© {new Date().getFullYear()} Uptime Flow. All rights reserved.</p>
         </div>
       </footer>
     </div>
