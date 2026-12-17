@@ -30,8 +30,10 @@ export async function detectFlapping(
  * Metadata of the timeline event that records an incident opened while its
  * monitor was flapping. Such an incident pages nobody, and so publishes no
  * public notice, for as long as it stays open. The pipeline writes the event
- * in the transaction that opens the incident; later steps that must keep the
- * suppression read it back with openedWhileFlapping.
+ * right after it opens the incident, as a separate statement (a check from
+ * another region that reads the incident in between can still publish its
+ * notice); later steps that must keep the suppression read it back with
+ * openedWhileFlapping.
  */
 export const FLAPPING_SUPPRESSED = { flapping: true } as const;
 

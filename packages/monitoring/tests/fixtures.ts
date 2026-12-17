@@ -208,26 +208,35 @@ export function mockPrisma(options: MockPrismaOptions = {}): {
   return { prisma, writes };
 }
 
+/** A call the publisher double captured: about an incident, or about a monitor found still down. */
+export type StatusNoticeCall =
+  | { kind: "opened" | "resolved"; incidentId: string }
+  | { kind: "still-down"; monitorId: string; organizationId: string };
+
 /** Capturing automatic-notice publisher double; `fail` makes every call throw. */
 export function spyStatusNotices(options: { fail?: boolean; order?: string[] } = {}): {
   statusNotices: StatusNoticePublisher;
-  calls: Array<{ kind: "opened" | "resolved"; incidentId: string }>;
+  calls: StatusNoticeCall[];
 } {
-  const calls: Array<{ kind: "opened" | "resolved"; incidentId: string }> = [];
-  const record = (kind: "opened" | "resolved", incidentId: string) => {
-    calls.push({ kind, incidentId });
-    options.order?.push(`notice:${kind}`);
+  const calls: StatusNoticeCall[] = [];
+  const record = (call: StatusNoticeCall) => {
+    calls.push(call);
+    options.order?.push(`notice:${call.kind}`);
     if (options.fail) throw new Error("status notice store unavailable");
   };
   return {
     calls,
     statusNotices: {
       incidentOpened: async (incidentId) => {
-        record("opened", incidentId);
+        record({ kind: "opened", incidentId });
         return { published: 1, resolved: 0, alreadyDone: 0 };
       },
+      monitorStillDown: async (monitor) => {
+        record({ kind: "still-down", monitorId: monitor.id, organizationId: monitor.organizationId });
+        return { published: 0, resolved: 0, alreadyDone: 1 };
+      },
       incidentResolved: async (incidentId) => {
-        record("resolved", incidentId);
+        record({ kind: "resolved", incidentId });
         return { published: 0, resolved: 1, alreadyDone: 0 };
       },
     },

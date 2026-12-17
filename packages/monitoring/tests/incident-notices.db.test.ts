@@ -65,7 +65,9 @@ const NOTHING: StatusNoticeReconcileResult = { resolved: 0, alreadyDone: 0, left
 
 type Fault = "notice-open" | "notice-resolve";
 
-describeDb("incidents and their automatic notices under independent failures (PostgreSQL)", () => {
+// Each test runs dozens of real checks, some of them concurrently: about 1s
+// alone, close to vitest's 5s default under a full parallel run.
+describeDb("incidents and their automatic notices under independent failures (PostgreSQL)", { timeout: 30_000 }, () => {
   let prisma: PrismaClient;
   let seq = 0;
   let monitorId: string;
@@ -326,7 +328,7 @@ describeDb("incidents and their automatic notices under independent failures (Po
     expect(s.openedAlerts).toEqual([incident!.id]);
     expect(s.notices).toEqual([{ incidentId: incident!.id, status: "INVESTIGATING", updates: OPEN_NOTICE }]);
     expect(s.openedEmails).toEqual(toEverySubscriber(1));
-    expect(warnings).toContain("published an opening status notice that an earlier check missed");
+    expect(warnings).toContain("published an opening status notice for an outage already under way");
 
     // Checks that follow, one at a time and several at once, add nothing.
     const other = startWorker();
@@ -505,19 +507,29 @@ describeDb("incidents and their automatic notices under independent failures (Po
     expect(s.resolvedAlerts).toEqual([s.incidents[0]!.id]);
   });
 
-  it("a page that opts in while an outage is already going on gets its notice from the next check", async () => {
-    // Behaviour that follows from asking again on every check of an outage;
-    // the opening check alone would never have published for this page.
+  it("a page that opts in while an outage is already going on gets its notice from the next check, its subscribers emailed once", async () => {
+    // Behaviour that follows from asking on every check of an outage; the
+    // opening check alone would never have published for this page.
     const worker = startWorker();
     const later = await createPage({ auto: false, name: "Acme Partners" });
     expect((await worker.check(OUTAGE)).transition).toBe("down");
     expect((await observed(later)).notices).toEqual([]);
+    expect((await observed()).openedEmails).toEqual(toEverySubscriber(1)); // the first page's subscribers
 
     await prisma.statusPage.update({ where: { id: later }, data: { autoIncidentNotices: true } });
     expect((await worker.check(OUTAGE)).transition).toBeNull();
-    const s = await observed(later);
+    let s = await observed(later);
     expect(s.notices).toEqual([{ incidentId: s.incidents[0]!.id, status: "INVESTIGATING", updates: OPEN_NOTICE }]);
     expect(s.openedAlerts).toEqual([s.incidents[0]!.id]); // no second page
+    // Both pages have the same two subscribers: each is now emailed once per page.
+    expect(s.openedEmails).toEqual(toEverySubscriber(2));
     expect((await observed()).notices).toHaveLength(1); // the first page's notice is untouched
+
+    // Checks that follow add no notice and no email.
+    for (let i = 0; i < 2; i++) expect((await worker.check(OUTAGE)).transition).toBeNull();
+    s = await observed(later);
+    expect(s.notices).toHaveLength(1);
+    expect(s.openedEmails).toEqual(toEverySubscriber(2));
+    expect(s.repeatedEmailJobIds).toBe(0);
   });
 });

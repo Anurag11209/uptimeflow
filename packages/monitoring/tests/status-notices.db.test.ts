@@ -219,7 +219,7 @@ describeDb("automatic status notices (PostgreSQL)", () => {
     expect(events.filter((e) => e.phase === "opened")).toHaveLength(1);
   });
 
-  it("asked again on every check of the outage, writes nothing once the notice exists (reads only)", async () => {
+  it("asked again once the notice exists, attempts no insert (reads only)", async () => {
     const m = await monitor();
     const p = await page({ auto: true });
     await component(p, "Search", m);
@@ -279,6 +279,165 @@ describeDb("automatic status notices (PostgreSQL)", () => {
     }
     expect(await noticesOn(p)).toEqual([]);
     expect(events).toEqual([]);
+  });
+
+  /*
+   * Every check that finds the monitor still down asks monitorStillDown, so
+   * what it costs is paid on every check of every outage. It must cost one read
+   * when nothing is missing, and still publish what is.
+   */
+  describe("a check that finds the monitor still down", () => {
+    /**
+     * The client, recording each model call made through it
+     * ("incident.findFirst"). The reads counted here select columns only, so
+     * each call is one SQL statement.
+     */
+    function counting(): { client: PrismaClient; queries: string[] } {
+      const queries: string[] = [];
+      const bound = (target: object, key: string | symbol) => {
+        const value = Reflect.get(target, key, target) as unknown;
+        return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      };
+      const client = new Proxy(prisma, {
+        get(target, model) {
+          const delegate = bound(target, model);
+          if (typeof model !== "string" || model.startsWith("$") || typeof delegate !== "object" || delegate === null) {
+            return delegate;
+          }
+          return new Proxy(delegate, {
+            get(d, operation) {
+              const fn = bound(d, operation);
+              if (typeof fn !== "function") return fn;
+              return (...args: unknown[]) => {
+                queries.push(`${model}.${String(operation)}`);
+                return (fn as (...a: unknown[]) => unknown)(...args);
+              };
+            },
+          });
+        },
+      }) as PrismaClient;
+      return { client, queries };
+    }
+
+    const stillDown = (publisher: StatusNoticePublisher, monitorId: string) =>
+      publisher.monitorStillDown({ id: monitorId, organizationId: ORG });
+
+    it.each([
+      {
+        when: "no page has opted in",
+        setUp: async (m: string) => {
+          await component(await page({ auto: false }), "Search", m);
+          await openIncident(m);
+        },
+      },
+      {
+        when: "every opted-in page has the notice",
+        setUp: async (m: string) => {
+          await component(await page({ auto: true }), "Search", m);
+          await component(await page({ auto: true }), "Partner search", m);
+          await createStatusNoticePublisher({ prisma }).incidentOpened(await openIncident(m));
+        },
+      },
+      {
+        when: "the only opted-in pages are another tenant's or deleted",
+        setUp: async (m: string) => {
+          await component(await page({ auto: true, org: OTHER_ORG }), "Their API", m);
+          await component(await page({ auto: true, deleted: true }), "Search", m);
+          await openIncident(m);
+        },
+      },
+      {
+        when: "no incident is open",
+        setUp: async (m: string) => {
+          await component(await page({ auto: true }), "Search", m);
+          await resolveIncident(await openIncident(m));
+        },
+      },
+    ])("makes one read and publishes nothing when $when", async ({ setUp }) => {
+      const m = await monitor();
+      await setUp(m);
+      const { notifier, events } = spyNotifier();
+      const { client, queries } = counting();
+      const publisher = createStatusNoticePublisher({ prisma: client, notifier });
+      for (let i = 0; i < 3; i++) {
+        expect(await stillDown(publisher, m)).toEqual({ published: 0, resolved: 0, alreadyDone: 0 });
+      }
+      expect(queries).toEqual(Array(3).fill("incident.findFirst"));
+      expect(events).toEqual([]);
+    });
+
+    it("publishes a notice the opening check failed to write, once, however often or concurrently asked", async () => {
+      const m = await monitor();
+      const p = await page({ auto: true });
+      await component(p, "Search", m);
+      const { notifier, events } = spyNotifier();
+      const warnings: string[] = [];
+      const logger = { info: () => undefined, warn: (_: Record<string, unknown>, message: string) => void warnings.push(message) };
+      await openIncident(m); // its opening check's publish failed: no notice
+
+      // Checks from several regions at once, each its own publisher.
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () => stillDown(createStatusNoticePublisher({ prisma, notifier, logger }), m)),
+      );
+      expect(results.reduce((n, r) => n + r.published, 0)).toBe(1);
+      const notices = await noticesOn(p);
+      expect(notices).toHaveLength(1);
+      expect(notices[0]!.updates.map((u) => u.automation)).toEqual(["OPENED"]);
+      expect(events.filter((e) => e.phase === "opened")).toHaveLength(1);
+      expect(warnings).toEqual(["published an opening status notice for an outage already under way"]);
+
+      // With the notice written, a check is back to one read.
+      const { client, queries } = counting();
+      expect(await stillDown(createStatusNoticePublisher({ prisma: client, notifier }), m)).toEqual({
+        published: 0,
+        resolved: 0,
+        alreadyDone: 0,
+      });
+      expect(queries).toEqual(["incident.findFirst"]);
+      expect(events).toHaveLength(1);
+    });
+
+    it("publishes on a page that opted in during the outage, its subscribers told once", async () => {
+      const m = await monitor();
+      const first = await page({ auto: true });
+      const later = await page({ auto: false });
+      await component(first, "Search", m);
+      await component(later, "Partner search", m);
+      const { notifier, events } = spyNotifier();
+      await createStatusNoticePublisher({ prisma, notifier }).incidentOpened(await openIncident(m));
+      expect(events.map((e) => e.statusPageId)).toEqual([first]);
+
+      await prisma.statusPage.update({ where: { id: later }, data: { autoIncidentNotices: true } });
+      const publisher = createStatusNoticePublisher({ prisma, notifier });
+      expect(await stillDown(publisher, m)).toEqual({ published: 1, resolved: 0, alreadyDone: 1 });
+      expect(await stillDown(publisher, m)).toEqual({ published: 0, resolved: 0, alreadyDone: 0 });
+      expect((await noticesOn(later)).map((n) => n.title)).toEqual(["Service disruption: Partner search"]);
+      expect(await noticesOn(first)).toHaveLength(1);
+      expect(events.map((e) => [e.statusPageId, e.phase])).toEqual([
+        [first, "opened"],
+        [later, "opened"],
+      ]);
+    });
+
+    it("publishes nothing for an incident opened while flapping, at two reads a check", async () => {
+      const m = await monitor();
+      const p = await page({ auto: true });
+      await component(p, "Search", m);
+      const { notifier, events } = spyNotifier();
+      const incidentId = await openIncident(m);
+      await prisma.incidentEvent.create({
+        data: { incidentId, type: "STATUS_CHANGED", message: "Flapping detected — alert suppressed.", metadata: { ...FLAPPING_SUPPRESSED } },
+      });
+
+      const { client, queries } = counting();
+      const publisher = createStatusNoticePublisher({ prisma: client, notifier });
+      for (let i = 0; i < 3; i++) {
+        expect(await stillDown(publisher, m)).toEqual({ published: 0, resolved: 0, alreadyDone: 0 });
+      }
+      expect(queries).toEqual(Array(3).fill(["incident.findFirst", "incidentEvent.findFirst"]).flat());
+      expect(await noticesOn(p)).toEqual([]);
+      expect(events).toEqual([]);
+    });
   });
 
   it("applies concurrent and repeated recoveries once", async () => {

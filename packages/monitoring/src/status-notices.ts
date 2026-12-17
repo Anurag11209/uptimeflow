@@ -1,6 +1,7 @@
-import type { PrismaClient } from "@backend-uptime/db";
+import type { Prisma, PrismaClient } from "@backend-uptime/db";
 import { emailJobId, enqueueEmail, type EmailJob, type EmailQueue } from "@backend-uptime/notifications";
 import { openedWhileFlapping } from "./flapping.js";
+import { downFingerprint } from "./incident-fingerprint.js";
 
 /**
  * Automatic written incident notices (opt-in per status page).
@@ -29,10 +30,12 @@ import { openedWhileFlapping } from "./flapping.js";
  *
  * Opening is durable. The check that opens the incident publishes best-effort
  * (a failure there never fails a check), and no later check opens the same
- * incident again. So every check that finds the monitor still down under the
- * open incident calls `incidentOpened` again (pipeline.ts): pages that already
- * carry the notice are skipped with reads alone, a missing one is written,
- * and an incident opened while its monitor was flapping publishes nothing.
+ * incident again. So every check that finds the monitor still down calls
+ * `monitorStillDown` (pipeline.ts), which publishes what the open incident
+ * still lacks: the opening check's notice if its publish failed, or the notice
+ * of a page that opted in during the outage. In the usual case nothing is
+ * missing and that costs one indexed read. An incident opened while its
+ * monitor was flapping publishes nothing.
  *
  * Resolution is durable. The recovery resolves its notices best-effort (a
  * failure there never fails a check), and a retried or later check reloads a
@@ -139,12 +142,18 @@ export interface StatusNoticeResult {
 export interface StatusNoticePublisher {
   /**
    * A monitor incident is open: publish its notice on each opted-in page that
-   * lacks one. Called by the check that opened it, and again by every later
-   * check that finds the monitor still down under it; idempotent and, when
+   * lacks one. Called by the check that opened it; idempotent and, when
    * nothing is missing, reads only. Publishes nothing for an incident that is
    * resolved or that was opened while its monitor was flapping.
    */
   incidentOpened(incidentId: string): Promise<StatusNoticeResult>;
+  /**
+   * A check found the monitor still down, or down again during a recovery:
+   * publish its open incident's notice on any opted-in page that still lacks
+   * it, as incidentOpened would. One read when no page does, which is every
+   * check of an ongoing outage in the usual case.
+   */
+  monitorStillDown(monitor: { id: string; organizationId: string }): Promise<StatusNoticeResult>;
   /** A monitor incident resolved: resolve the notices it published. */
   incidentResolved(incidentId: string): Promise<StatusNoticeResult>;
 }
@@ -295,7 +304,7 @@ export function createStatusNoticePublisher(deps: {
     return result;
   }
 
-  return {
+  const publisher: StatusNoticePublisher = {
     async incidentOpened(incidentId) {
       const result = empty();
       const incident = await prisma.incident.findUnique({
@@ -398,10 +407,61 @@ export function createStatusNoticePublisher(deps: {
       return result;
     },
 
+    async monitorStillDown(monitor) {
+      // One read decides whether anything is missing. It returns the monitor's
+      // open incident only while a page incidentOpened would publish on (the
+      // monitor's organization, not deleted, opted in) lacks that incident's
+      // notice. Both sides find the incident by the dedupe key it holds while
+      // open: one index lookup, however many incidents the monitor has had. So
+      // it finds nothing when no page opted in, when every page has the notice,
+      // or when no incident is open, which is every check of an ongoing outage
+      // in the usual case.
+      const open = {
+        monitorId: monitor.id,
+        fingerprint: downFingerprint(monitor.id),
+        status: { not: "RESOLVED" },
+      } satisfies Prisma.IncidentWhereInput;
+      const incident = await prisma.incident.findFirst({
+        where: {
+          ...open,
+          organizationId: monitor.organizationId,
+          monitor: {
+            organizationId: monitor.organizationId,
+            statusComponents: {
+              some: {
+                statusPage: {
+                  organizationId: monitor.organizationId,
+                  deletedAt: null,
+                  autoIncidentNotices: true,
+                  incidents: { none: { sourceIncident: open } },
+                },
+              },
+            },
+          },
+        },
+        select: { id: true },
+      });
+      if (!incident) return empty();
+      // An incident opened while flapping announces nothing. incidentOpened
+      // checks that too; asking first keeps each check of such an outage at two
+      // reads.
+      if (await openedWhileFlapping(prisma, incident.id)) return empty();
+
+      const result = await publisher.incidentOpened(incident.id);
+      if (result.published > 0) {
+        logger?.warn(
+          { monitorId: monitor.id, incidentId: incident.id, published: result.published },
+          "published an opening status notice for an outage already under way",
+        );
+      }
+      return result;
+    },
+
     async incidentResolved(incidentId) {
       return resolveNotices(incidentId);
     },
   };
+  return publisher;
 }
 
 /**
