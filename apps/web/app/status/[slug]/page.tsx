@@ -412,15 +412,22 @@ function IncidentHistory({ incidents, tz }: { incidents: PublicStatusIncident[];
           <CardTitle id="history-heading">Past incidents</CardTitle>
         </CardHeader>
         <CardContent>
-          <ul className="flex flex-col gap-3">
-            {incidents.map((incident) => (
-              <li key={incident.id} className="flex items-center justify-between gap-4">
-                <span className="truncate text-sm text-text">{incident.title}</span>
-                <span className="shrink-0 text-xs text-muted">
-                  Resolved {incident.resolvedAt ? formatDate(incident.resolvedAt, tz) : ""}
-                </span>
-              </li>
-            ))}
+          <ul className="flex flex-col gap-4">
+            {incidents.map((incident) => {
+              // Updates come newest first: this is the resolution message.
+              const latest = incident.updates[0];
+              return (
+                <li key={incident.id}>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="truncate text-sm text-text">{incident.title}</span>
+                    <span className="shrink-0 text-xs text-muted">
+                      Resolved {incident.resolvedAt ? formatDate(incident.resolvedAt, tz) : ""}
+                    </span>
+                  </div>
+                  {latest ? <p className="mt-1 line-clamp-3 text-xs text-muted">{latest.body}</p> : null}
+                </li>
+              );
+            })}
           </ul>
         </CardContent>
       </Card>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { processCheckResult, recordHeartbeat } from "../src/pipeline.js";
 import type { ProbeOutcome } from "../src/index.js";
-import { mockPrisma, snap, spyDispatcher } from "./fixtures.js";
+import { mockPrisma, snap, spyDispatcher, spyStatusNotices } from "./fixtures.js";
 
 const down: ProbeOutcome = { status: "DOWN", responseMs: 0, errorType: "connect", errorMessage: "refused", validations: [], attempts: 1 };
 const up: ProbeOutcome = { status: "UP", statusCode: 200, responseMs: 80, validations: [], attempts: 1 };
@@ -251,5 +251,98 @@ describe("escalation and alert dispatch on open", () => {
     expect(calls).toEqual([
       { incidentId: "inc_1", organizationId: "org_1", monitorId: "mon_1", kind: "resolved" },
     ]);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Automatic public notices (opt-in per status page; the publisher decides
+// which pages). The pipeline's job: call it on the right transitions, never
+// for flapping, again on a duplicate open, and never let it fail a check.
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("automatic status notices", () => {
+  const heartbeatRow = (over: Record<string, unknown> = {}) => ({
+    ...snap({ type: "HEARTBEAT", url: null, health: "DOWN", consecutiveFailures: 3 }),
+    ...over,
+  });
+
+  it("publishes when an incident opens — after the responders are alerted", async () => {
+    const order: string[] = [];
+    const { prisma } = mockPrisma();
+    const { alerts, calls: alertCalls } = spyDispatcher();
+    const spyAlerts = { ...alerts, dispatch: async (ctx: Parameters<typeof alerts.dispatch>[0]) => {
+      order.push("alert");
+      return alerts.dispatch(ctx);
+    } };
+    const { statusNotices, calls } = spyStatusNotices({ order });
+    const r = await processCheckResult(prisma, snap({ health: "UP" }), down, {
+      region: REGION,
+      alerts: spyAlerts,
+      statusNotices,
+    });
+    expect(r.transition).toBe("down");
+    expect(alertCalls).toHaveLength(1);
+    expect(calls).toEqual([{ kind: "opened", incidentId: "inc_1" }]);
+    expect(order).toEqual(["alert", "notice:opened"]);
+  });
+
+  it("resolves when the incident resolves", async () => {
+    const { prisma } = mockPrisma({ openIncident: { id: "inc_1", startedAt: new Date(Date.now() - 60_000) } });
+    const { statusNotices, calls } = spyStatusNotices();
+    const r = await processCheckResult(prisma, snap({ health: "DOWN" }), up, { region: REGION, statusNotices });
+    expect(r.transition).toBe("recovered");
+    expect(calls).toEqual([{ kind: "resolved", incidentId: "inc_1" }]);
+  });
+
+  it("publishes nothing for a flapping monitor (the incident is still recorded)", async () => {
+    const { prisma, writes } = mockPrisma({ incidentCount: 5 });
+    const { statusNotices, calls } = spyStatusNotices();
+    const r = await processCheckResult(prisma, snap({ health: "UP" }), down, { region: REGION, statusNotices });
+    expect(r.flapping).toBe(true);
+    expect(writes.incidentCreates).toHaveLength(1);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("publishes nothing during maintenance (no incident opens)", async () => {
+    const { prisma } = mockPrisma({ maintenance: true });
+    const { statusNotices, calls } = spyStatusNotices();
+    await processCheckResult(prisma, snap({ health: "UP" }), down, { region: REGION, statusNotices });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("on a duplicate open (other region / retried job) re-asserts the existing incident's notice without re-alerting", async () => {
+    const { prisma, writes } = mockPrisma({
+      incidentCreateConflict: true,
+      openIncident: { id: "inc_existing", startedAt: new Date(Date.now() - 5_000) },
+    });
+    const { alerts, calls: alertCalls } = spyDispatcher();
+    const { statusNotices, calls } = spyStatusNotices();
+    const r = await processCheckResult(prisma, snap({ health: "UP" }), down, { region: REGION, alerts, statusNotices });
+    expect(r.transition).toBeNull(); // this event did not open it
+    expect(writes.incidentCreates).toHaveLength(0);
+    expect(alertCalls).toHaveLength(0);
+    // The publisher is idempotent; calling it again is how a retry repairs a
+    // notice the first attempt died before writing.
+    expect(calls).toEqual([{ kind: "opened", incidentId: "inc_existing" }]);
+  });
+
+  it("never fails the check when publishing fails", async () => {
+    const { prisma, writes } = mockPrisma();
+    const { statusNotices, calls } = spyStatusNotices({ fail: true });
+    const r = await processCheckResult(prisma, snap({ health: "UP" }), down, { region: REGION, statusNotices });
+    expect(r.transition).toBe("down");
+    expect(writes.incidentCreates).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("recordHeartbeat resolves the notice of the outage a ping ends", async () => {
+    const { prisma } = mockPrisma({
+      monitorRow: heartbeatRow(),
+      openIncident: { id: "inc_hb", startedAt: new Date(Date.now() - 120_000) },
+    });
+    const { statusNotices, calls } = spyStatusNotices();
+    const result = await recordHeartbeat(prisma, "mon_1", { statusNotices });
+    expect(result?.transition).toBe("recovered");
+    expect(calls).toEqual([{ kind: "resolved", incidentId: "inc_hb" }]);
   });
 });

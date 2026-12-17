@@ -1,12 +1,14 @@
 import { Router, type RequestHandler } from "express";
 import { AppError } from "@backend-uptime/shared";
-import { recordHeartbeat } from "@backend-uptime/monitoring";
+import { recordHeartbeat, type StatusNoticePublisher } from "@backend-uptime/monitoring";
 import type { PrismaClient } from "@backend-uptime/db";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface HeartbeatsRouterDeps {
   prisma: PrismaClient;
+  /** Resolves the automatic public notice of an outage a ping ends. */
+  statusNotices?: StatusNoticePublisher;
 }
 
 /**
@@ -26,7 +28,7 @@ export function heartbeatsRouter(deps: HeartbeatsRouterDeps): Router {
       return;
     }
     try {
-      const result = await recordHeartbeat(deps.prisma, monitorId);
+      const result = await recordHeartbeat(deps.prisma, monitorId, { statusNotices: deps.statusNotices });
       if (!result) {
         next(AppError.notFound("Heartbeat monitor not found."));
         return;

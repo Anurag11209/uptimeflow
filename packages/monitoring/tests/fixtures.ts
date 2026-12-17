@@ -6,6 +6,7 @@ import type {
   EscalationStarter,
   MonitorSnapshot,
   ProbeSignal,
+  StatusNoticePublisher,
 } from "../src/index.js";
 
 /** A baseline HTTP monitor snapshot; override any field per test. */
@@ -61,6 +62,11 @@ export interface MockPrismaOptions {
   monitorRow?: Record<string, unknown> | null;
   /** Number of recent incidents detectFlapping sees (>= FLAP_THRESHOLD ⇒ flapping). */
   incidentCount?: number;
+  /**
+   * incident.create fails on the unique (monitorId, fingerprint) index, as it
+   * does when another region or an earlier attempt already opened the incident.
+   */
+  incidentCreateConflict?: boolean;
   /** Stored windows, filtered by the pipeline's own query (overrides `maintenance`). */
   maintenanceWindows?: FakeMaintenanceWindow[];
 }
@@ -171,6 +177,9 @@ export function mockPrisma(options: MockPrismaOptions = {}): {
     },
     incident: {
       create: async ({ data }: { data: Record<string, unknown> }) => {
+        if (options.incidentCreateConflict) {
+          throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+        }
         writes.incidentCreates.push(data);
         return { id: "inc_1" };
       },
@@ -196,4 +205,30 @@ export function mockPrisma(options: MockPrismaOptions = {}): {
   } as unknown as PrismaClient;
 
   return { prisma, writes };
+}
+
+/** Capturing automatic-notice publisher double; `fail` makes every call throw. */
+export function spyStatusNotices(options: { fail?: boolean; order?: string[] } = {}): {
+  statusNotices: StatusNoticePublisher;
+  calls: Array<{ kind: "opened" | "resolved"; incidentId: string }>;
+} {
+  const calls: Array<{ kind: "opened" | "resolved"; incidentId: string }> = [];
+  const record = (kind: "opened" | "resolved", incidentId: string) => {
+    calls.push({ kind, incidentId });
+    options.order?.push(`notice:${kind}`);
+    if (options.fail) throw new Error("status notice store unavailable");
+  };
+  return {
+    calls,
+    statusNotices: {
+      incidentOpened: async (incidentId) => {
+        record("opened", incidentId);
+        return { published: 1, resolved: 0, alreadyDone: 0 };
+      },
+      incidentResolved: async (incidentId) => {
+        record("resolved", incidentId);
+        return { published: 0, resolved: 1, alreadyDone: 0 };
+      },
+    },
+  };
 }

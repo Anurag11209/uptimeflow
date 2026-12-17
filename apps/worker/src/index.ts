@@ -32,6 +32,8 @@ import {
   createRollupQueue,
   createRollupScheduler,
   createScheduler,
+  createStatusNoticeEmailNotifier,
+  createStatusNoticePublisher,
   discordAlertTransport,
   msTeamsAlertTransport,
   slackAlertTransport,
@@ -299,7 +301,17 @@ if (env.MONITORING_ENABLED) {
     });
   }
 
-  const processCheck = createCheckProcessor({ prisma, alerts, integrations, escalation, logger });
+  // Automatic public notices for status pages that opted in. Subscriber email
+  // goes through the same queue and templates as a manually published notice.
+  const statusNoticeEmailQueue = createEmailQueue(queueConnection);
+  closers.push(() => statusNoticeEmailQueue.close());
+  const statusNotices = createStatusNoticePublisher({
+    prisma,
+    notifier: createStatusNoticeEmailNotifier({ prisma, emailQueue: statusNoticeEmailQueue, webUrl: env.WEB_URL, logger }),
+    logger,
+  });
+
+  const processCheck = createCheckProcessor({ prisma, alerts, integrations, escalation, statusNotices, logger });
   for (const region of regions) {
     // Each Worker needs its own blocking-capable connection.
     const connection = createMonitorConnection(env.REDIS_URL);

@@ -560,6 +560,8 @@ model Incident {
   monitor                Monitor?               @relation(fields: [monitorId], references: [id], onDelete: SetNull)
   events                 IncidentEvent[]
   notificationDeliveries NotificationDelivery[]
+  /// Public notices published automatically for this incident (one per page).
+  statusNotices          StatusPageIncident[]
 
   @@unique([monitorId, fingerprint])
   @@index([organizationId, status, startedAt(sort: Desc)])
@@ -861,6 +863,11 @@ model StatusPage {
   // bcrypt/scrypt hash for PRIVATE pages; null otherwise.
   passwordHash   String?
   branding       Json?
+  /// Opt-in: when a monitor behind one of this page's components opens an
+  /// incident, publish a written notice automatically, and resolve that same
+  /// notice when the monitor recovers. Off by default, including for every page
+  /// that existed before the column; manual publishing is unaffected either way.
+  autoIncidentNotices Boolean @default(false)
   createdById    String?
   updatedById    String?
   deletedById    String?
@@ -899,6 +906,12 @@ model StatusPageComponent {
   @@map("status_page_components")
 }
 
+/// Which automatic step wrote a notice update. Null on an update a person wrote.
+enum StatusNoticeAutomation {
+  OPENED
+  RESOLVED
+}
+
 model StatusPageIncident {
   id           String                   @id @default(uuid(7)) @db.Uuid
   statusPageId String                   @db.Uuid
@@ -907,13 +920,20 @@ model StatusPageIncident {
   impact       StatusPageIncidentImpact @default(MINOR)
   startedAt    DateTime                 @default(now())
   resolvedAt   DateTime?
+  /// The monitor incident this notice was published for, when it was published
+  /// automatically (StatusPage.autoIncidentNotices). Never serialized publicly.
+  /// Unique per page: a retried or concurrent event cannot publish twice.
+  sourceIncidentId String?               @db.Uuid
   createdAt    DateTime                 @default(now())
   updatedAt    DateTime                 @updatedAt
 
-  statusPage StatusPage                 @relation(fields: [statusPageId], references: [id], onDelete: Cascade)
-  updates    StatusPageIncidentUpdate[]
+  statusPage     StatusPage                 @relation(fields: [statusPageId], references: [id], onDelete: Cascade)
+  sourceIncident Incident?                  @relation(fields: [sourceIncidentId], references: [id], onDelete: SetNull)
+  updates        StatusPageIncidentUpdate[]
 
+  @@unique([statusPageId, sourceIncidentId])
   @@index([statusPageId, startedAt(sort: Desc)])
+  @@index([sourceIncidentId])
   @@map("status_page_incidents")
 }
 
@@ -922,10 +942,15 @@ model StatusPageIncidentUpdate {
   incidentId String                   @db.Uuid
   status     StatusPageIncidentStatus
   body       String
+  /// Set on the updates automation wrote. Unique per notice, so there is at most
+  /// one automatic opening and one automatic resolution however often the
+  /// monitor events are delivered. Never serialized publicly.
+  automation StatusNoticeAutomation?
   createdAt  DateTime                 @default(now())
 
   incident StatusPageIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
 
+  @@unique([incidentId, automation])
   @@index([incidentId, createdAt])
   @@map("status_page_incident_updates")
 }

@@ -3,6 +3,7 @@ import type { AuditEvent } from "@backend-uptime/shared";
 import type { AlertDispatcher } from "./alerting/dispatcher.js";
 import type { IntegrationDispatcher } from "./integrations/dispatcher.js";
 import type { EscalationStarter } from "./escalation/engine.js";
+import type { StatusNoticePublisher } from "./status-notices.js";
 import { detectFlapping } from "./flapping.js";
 import { DEFAULT_REGION } from "./queues.js";
 import { transition, type MonitorState } from "./state-machine.js";
@@ -27,6 +28,11 @@ export interface ProcessOptions {
   integrations?: IntegrationDispatcher;
   /** Optional escalation engine; used when the monitor has an escalation policy. */
   escalation?: EscalationStarter;
+  /**
+   * Optional automatic public notices (status pages that opted in). Called on
+   * open and resolve; idempotent, so duplicate or concurrent calls are safe.
+   */
+  statusNotices?: StatusNoticePublisher;
   logger?: PipelineLogger;
 }
 
@@ -227,6 +233,29 @@ async function dispatchIntegration(
   }
 }
 
+/**
+ * Best-effort automatic public notices — like the integration fan-out, a
+ * failure here is logged and never fails a check (the incident and its alerts
+ * already stand). The publisher is idempotent, which is what makes calling it
+ * again from a retried or concurrent check harmless.
+ */
+async function publishStatusNotices(
+  opts: ProcessOptions,
+  kind: "opened" | "resolved",
+  ctx: { incidentId: string; monitorId: string },
+): Promise<void> {
+  if (!opts.statusNotices) return;
+  try {
+    if (kind === "opened") await opts.statusNotices.incidentOpened(ctx.incidentId);
+    else await opts.statusNotices.incidentResolved(ctx.incidentId);
+  } catch (err) {
+    opts.logger?.warn(
+      { ...ctx, kind, err: err instanceof Error ? err.message : String(err) },
+      "status notice publish failed",
+    );
+  }
+}
+
 async function findOpenIncidentId(prisma: PrismaClient, monitorId: string): Promise<string | null> {
   const open = await prisma.incident.findFirst({
     where: { monitorId, status: { not: "RESOLVED" } },
@@ -396,8 +425,19 @@ export async function processCheckResult(
           kind: "opened",
           claimedIntegrations: opened?.claims,
         });
+        // Public notice last: the people who respond hear first. Flapping
+        // incidents publish none, for the same reason they page no one.
+        await publishStatusNotices(opts, "opened", { incidentId, monitorId: monitor.id });
         opts.logger?.warn({ monitorId: monitor.id, incidentId, alertsEnqueued }, "monitor down");
       }
+    } else if (!flapping && opts.statusNotices) {
+      // The incident already exists: another region opened it a moment ago, or
+      // this is a retry of a check that opened it and then failed. Alerts must
+      // not repeat, but the notice publisher is idempotent, so make sure the
+      // open incident's notice exists (a retry may be the only chance to write
+      // it if the first attempt died before publishing).
+      const existing = await findOpenIncidentId(prisma, monitor.id);
+      if (existing) await publishStatusNotices(opts, "opened", { incidentId: existing, monitorId: monitor.id });
     }
   } else if (decision.incident === "resolve") {
     incidentId = await resolveIncident(prisma, monitor.id, now);
@@ -426,6 +466,7 @@ export async function processCheckResult(
         kind: "resolved",
         claimedIntegrations: resolved?.claims,
       });
+      await publishStatusNotices(opts, "resolved", { incidentId, monitorId: monitor.id });
       opts.logger?.info({ monitorId: monitor.id, incidentId, alertsEnqueued }, "monitor recovered");
     }
   } else if (decision.changed && decision.state === "DOWN") {
@@ -457,7 +498,14 @@ export async function processCheckResult(
 export async function recordHeartbeat(
   prisma: PrismaClient,
   monitorId: string,
-  opts: { now?: Date; region?: ProbeRegion; alerts?: AlertDispatcher; logger?: PipelineLogger } = {},
+  opts: {
+    now?: Date;
+    region?: ProbeRegion;
+    alerts?: AlertDispatcher;
+    /** Resolves the automatic notice of an outage this ping ends. */
+    statusNotices?: StatusNoticePublisher;
+    logger?: PipelineLogger;
+  } = {},
 ): Promise<ProcessResult | null> {
   const now = opts.now ?? new Date();
   const row = await prisma.monitor.findFirst({
@@ -472,6 +520,7 @@ export async function recordHeartbeat(
     now,
     isHeartbeatPing: true,
     alerts: opts.alerts,
+    statusNotices: opts.statusNotices,
     logger: opts.logger,
   });
 }

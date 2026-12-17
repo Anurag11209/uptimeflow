@@ -48,6 +48,8 @@ export interface StatusPageSummary {
   visibility: StatusPageVisibility;
   isPublic: boolean;
   branding: StatusPageBranding | null;
+  /** Publish (and resolve) a written notice automatically per monitor incident. */
+  autoIncidentNotices: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -86,6 +88,8 @@ export interface ManagedIncident {
   resolvedAt: string | null;
   createdAt: string;
   updates: ManagedIncidentUpdate[];
+  /** Published automatically for a monitor incident (dashboard listing only). */
+  automatic?: boolean;
 }
 
 export interface StatusSubscriber {
@@ -112,6 +116,7 @@ export interface StatusPagePayload {
   customDomain?: string | null;
   visibility?: StatusPageVisibility;
   branding?: StatusPageBranding | null;
+  autoIncidentNotices?: boolean;
   components?: Array<{
     monitorId?: string | null;
     displayName: string;
