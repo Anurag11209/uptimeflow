@@ -2,50 +2,125 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
-import { AuthShell } from "@/components/auth/auth-shell";
-import { Alert } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { PasswordInput } from "@/components/ui/password-input";
+import { Mail } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  AccountCard,
+  AccountNotice,
+  PasswordField,
+  SubmitButton,
+  TextField,
+} from "@/components/auth/account-form";
 import { authClient } from "@/lib/auth-client";
+import {
+  PASSWORD_TOO_SHORT,
+  UNREACHABLE,
+  signUpProblem,
+  type SignUpField,
+  type SignUpProblem,
+} from "@/lib/auth-messages";
 
 export default function SignUpPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  // A field's problem is shown under that field; anything else above the form.
+  const [error, setError] = useState<SignUpProblem | null>(null);
   const [pending, setPending] = useState(false);
   const [done, setDone] = useState(false);
+
+  const nameInput = useRef<HTMLInputElement>(null);
+  const emailInput = useRef<HTMLInputElement>(null);
+  const passwordInput = useRef<HTMLInputElement>(null);
+  const confirmation = useRef<HTMLHeadingElement>(null);
+  const changingEmail = useRef(false);
+
+  // Whatever went into the fields before this script ran — a password manager,
+  // or someone typing while the page loads — is on screen but not in state, and
+  // the next render would wipe it. Take it in.
+  useEffect(() => {
+    const filled = {
+      name: nameInput.current?.value,
+      email: emailInput.current?.value,
+      password: passwordInput.current?.value,
+    };
+    if (filled.name) setName(filled.name);
+    if (filled.email) setEmail(filled.email);
+    if (filled.password) setPassword(filled.password);
+  }, []);
 
   // Set when a submission reached /sign-up/unsupported, i.e. the form was
   // submitted before this handler existed. Read during the server render too,
   // so the explanation is in the HTML for a reader with no JavaScript at all.
   const bouncedWithoutJs = useSearchParams().get("js") === "required";
 
+  // The confirmation replaces the form, so start there: a screen reader reads
+  // its heading, and Tab continues from it. Going back to change the address
+  // lands in the address field with it selected.
+  useEffect(() => {
+    if (done) {
+      confirmation.current?.focus();
+    } else if (changingEmail.current) {
+      changingEmail.current = false;
+      emailInput.current?.focus();
+      emailInput.current?.select();
+    }
+  }, [done]);
+
+  function fail(problem: SignUpProblem) {
+    setError(problem);
+    const input = { name: nameInput, email: emailInput, password: passwordInput };
+    if (problem.field) input[problem.field].current?.focus();
+  }
+
+  const fieldError = (field: SignUpField) => (error?.field === field ? error.message : null);
+
+  /** Editing the field an error is about clears it. */
+  function edited(field: SignUpField) {
+    if (error?.field === field) setError(null);
+  }
+
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
+    // Send what the fields show. Browser autofill can change them without an
+    // event React sees, so state may be behind; bring it up to date too.
+    const entered = {
+      name: nameInput.current?.value ?? name,
+      email: emailInput.current?.value ?? email,
+      password: passwordInput.current?.value ?? password,
+    };
+    setName(entered.name);
+    setEmail(entered.email);
+    setPassword(entered.password);
 
-    if (password.length < 12) {
-      setError("Password must be at least 12 characters.");
+    if (entered.password.length < 12) {
+      fail({ message: PASSWORD_TOO_SHORT, field: "password" });
       return;
     }
 
     setPending(true);
-    const { error: signUpError } = await authClient.signUp.email({
-      name,
-      email,
-      password,
-      // After the user clicks the emailed link, Better Auth verifies the
-      // token, auto-signs them in, and redirects here.
-      callbackURL: `${window.location.origin}/verify-email`,
-    });
+    let signUpResult: Awaited<ReturnType<typeof authClient.signUp.email>>;
+    try {
+      signUpResult = await authClient.signUp.email({
+        name: entered.name,
+        email: entered.email,
+        password: entered.password,
+        // After the user clicks the emailed link, Better Auth verifies the
+        // token, auto-signs them in, and redirects here.
+        callbackURL: `${window.location.origin}/verify-email`,
+      });
+    } catch {
+      // Thrown rather than returned when the request never completes. Uncaught,
+      // that left the button spinning for good.
+      setPending(false);
+      fail({ message: UNREACHABLE, field: null });
+      return;
+    }
     setPending(false);
 
-    if (signUpError) {
-      setError(signUpError.message ?? "Could not create your account.");
+    if (signUpResult.error) {
+      fail(signUpProblem(signUpResult.error));
       return;
     }
 
@@ -54,36 +129,69 @@ export default function SignUpPage() {
 
   if (done) {
     return (
-      <AuthShell
+      <AccountCard
+        headingRef={confirmation}
+        icon={<Mail />}
         title="Check your inbox"
-        subtitle={`We sent a verification link to ${email}. Open it in this browser to activate your account.`}
-        footer={
-          <Link href="/sign-in" className="text-brand hover:underline">
-            Back to sign in
-          </Link>
+        lede={
+          <>
+            We sent a verification link to <strong>{email}</strong>.
+          </>
         }
       >
-        <Alert tone="success">
-          Account created. Email verification is required before your first
-          sign-in. Reading the email on another device? Sign in there first,
-          then open the link.
-        </Alert>
-      </AuthShell>
+        <h2 className="uf-auth-steps-heading">What to do next</h2>
+        <ol role="list" className="uf-auth-steps">
+          <li>
+            <span>
+              Open the email with the subject <strong>Verify your email address</strong>.
+            </span>
+          </li>
+          <li>
+            <span>
+              Select <strong>Verify email</strong> in this browser. The link expires in one
+              hour.
+            </span>
+          </li>
+          <li>
+            <span>You&apos;re signed in, and your account is ready.</span>
+          </li>
+        </ol>
+
+        <div className="uf-auth-notes">
+          <p>
+            Reading your email on another device? Sign in there with your new password first,
+            then open the link.
+          </p>
+          <p>
+            No email after a few minutes? Check your spam folder, or{" "}
+            <Link href="/sign-in" className="uf-auth-link">
+              sign in
+            </Link>{" "}
+            to send a new link.
+          </p>
+        </div>
+
+        <p className="uf-auth-switch">
+          Wrong address?{" "}
+          <button
+            type="button"
+            className="uf-auth-link"
+            onClick={() => {
+              changingEmail.current = true;
+              setDone(false);
+            }}
+          >
+            Use a different email
+          </button>
+        </p>
+      </AccountCard>
     );
   }
 
   return (
-    <AuthShell
+    <AccountCard
       title="Create your account"
-      subtitle="Twelve characters minimum on the password — this account will guard production."
-      footer={
-        <>
-          Already registered?{" "}
-          <Link href="/sign-in" className="text-brand hover:underline">
-            Sign in
-          </Link>
-        </>
-      }
+      lede="Start monitoring with Uptime Flow. We'll email you a link to confirm your address."
     >
       {/*
         method and action are what stop a pre-hydration submit from putting the
@@ -97,72 +205,103 @@ export default function SignUpPage() {
         onSubmit={onSubmit}
         method="post"
         action="/sign-up/unsupported"
-        className="space-y-5"
+        className="uf-auth-form"
         noValidate
       >
-        {error ? <Alert tone="error">{error}</Alert> : null}
+        {error && !error.field ? (
+          <AccountNotice tone="error">
+            <p>{error.message}</p>
+          </AccountNotice>
+        ) : null}
 
         {bouncedWithoutJs ? (
-          <Alert tone="error">
-            We could not create your account because this page&apos;s scripts
-            did not load. Your details were not submitted. Enable JavaScript, or
-            reload the page and try again.
-          </Alert>
+          <AccountNotice tone="error">
+            <p>
+              We could not create your account because this page&apos;s scripts
+              did not load. Your details were not submitted. Enable JavaScript, or
+              reload the page and try again.
+            </p>
+          </AccountNotice>
         ) : null}
 
         <noscript>
-          <Alert tone="error">
-            Creating an account needs JavaScript, which is turned off in this
-            browser. Turn it on and reload this page — submitting the form as it
-            stands will not create an account.
-          </Alert>
+          <AccountNotice tone="error">
+            <p>
+              Creating an account needs JavaScript, which is turned off in this
+              browser. Turn it on and reload this page — submitting the form as it
+              stands will not create an account.
+            </p>
+          </AccountNotice>
         </noscript>
 
-        <div className="space-y-2">
-          <Label htmlFor="name">Full name</Label>
-          <Input
-            id="name"
-            name="name"
-            autoComplete="name"
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Ada Lovelace"
-          />
-        </div>
+        <TextField
+          ref={nameInput}
+          id="name"
+          name="name"
+          label="Full name"
+          autoComplete="name"
+          required
+          value={name}
+          error={fieldError("name")}
+          onChange={(e) => {
+            setName(e.target.value);
+            edited("name");
+          }}
+          placeholder="Ada Lovelace"
+        />
 
-        <div className="space-y-2">
-          <Label htmlFor="email">Work email</Label>
-          <Input
-            id="email"
-            name="email"
-            type="email"
-            autoComplete="username"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@company.com"
-          />
-        </div>
+        <TextField
+          ref={emailInput}
+          id="email"
+          name="email"
+          type="email"
+          label="Work email"
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          required
+          value={email}
+          hint="We'll send a verification link to this address."
+          error={fieldError("email")}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            edited("email");
+          }}
+          placeholder="you@company.com"
+        />
 
-        <div className="space-y-2">
-          <Label htmlFor="password">Password</Label>
-          <PasswordInput
-            id="password"
-            name="password"
-            autoComplete="new-password"
-            required
-            minLength={12}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="At least 12 characters"
-          />
-        </div>
+        <PasswordField
+          ref={passwordInput}
+          id="password"
+          name="password"
+          label="Password"
+          autoComplete="new-password"
+          required
+          minLength={12}
+          value={password}
+          hint={fieldError("password") ? undefined : "At least 12 characters."}
+          error={fieldError("password")}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            edited("password");
+          }}
+        />
 
-        <Button type="submit" className="w-full" loading={pending}>
+        <SubmitButton pending={pending} pendingLabel="Creating account…">
           Create account
-        </Button>
+        </SubmitButton>
+
+        <p className="sr-only" role="status">
+          {pending ? "Creating account…" : ""}
+        </p>
       </form>
-    </AuthShell>
+
+      <p className="uf-auth-switch">
+        Already have an account?{" "}
+        <Link href="/sign-in" className="uf-auth-link">
+          Sign in
+        </Link>
+      </p>
+    </AccountCard>
   );
 }

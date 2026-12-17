@@ -1,0 +1,517 @@
+/*
+ * /sign-in and /sign-up (components/auth/account-shell.tsx and
+ * account-form.tsx), in the homepage's type and palette. The header reuses the
+ * homepage's own .uf-header, .uf-bar and .uf-brand from home.css, so the
+ * Uptime Flow wordmark sits exactly where it was on the page the visitor came
+ * from.
+ *
+ * Colours are the homepage's --uf-* variables, which home.css defines once per
+ * theme; what the form needs beyond them is mixed from them, so it follows the
+ * theme too. The only values of its own are below: the field border, which
+ * keeps 3:1 against the card in each theme, and the native control scheme.
+ * Every class is prefixed `uf-auth-`; the other auth pages use none of this.
+ */
+
+:root {
+  --uf-auth-scheme: dark;
+  --uf-auth-field-line: #63627a;
+  --uf-auth-field-hover: #807e98;
+
+  @variant light-page {
+    --uf-auth-scheme: light;
+    --uf-auth-field-line: #8e8ca3;
+    --uf-auth-field-hover: #6c6a83;
+  }
+}
+
+.uf-auth {
+  --uf-auth-ring: color-mix(in srgb, var(--uf-focus) 42%, transparent);
+  --uf-auth-autofill: color-mix(in srgb, var(--uf-accent) 12%, var(--uf-tour-bg));
+
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--uf-tour-bg);
+  color: var(--uf-tour-fg);
+  color-scheme: var(--uf-auth-scheme);
+  /* The homepage's type: see the note above .uf-header in home.css. */
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  line-height: normal;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  -webkit-tap-highlight-color: transparent;
+}
+.uf-auth :focus-visible {
+  outline: 2px solid var(--uf-focus);
+  outline-offset: 3px;
+}
+
+/* The homepage header, without the stickiness: on a phone with the keyboard
+   up, a pinned bar would only cover the form. */
+.uf-auth .uf-auth-header {
+  position: relative;
+}
+
+.uf-auth-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(2rem, 7vh, 4.5rem) 1.25rem clamp(3rem, 9vh, 6rem);
+  background: radial-gradient(
+    48rem 26rem at 50% -7rem,
+    color-mix(in srgb, var(--uf-accent) 10%, transparent),
+    transparent 72%
+  );
+}
+
+.uf-auth-card {
+  width: 100%;
+  max-width: 27rem;
+  padding: clamp(1.5rem, 3.5vw, 2.25rem);
+  border: 1px solid var(--uf-card-line);
+  border-radius: 1.25rem;
+  background: var(--uf-card);
+  box-shadow: 0 18px 40px -24px color-mix(in srgb, var(--uf-tour-fg) 18%, transparent);
+}
+
+.uf-auth-badge {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  margin-bottom: 1.15rem;
+  border-radius: 50%;
+  background: var(--uf-badge-bg);
+  color: var(--uf-badge-fg);
+}
+.uf-auth-badge svg {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+
+.uf-auth-title {
+  font-size: clamp(1.7rem, 1.45rem + 1vw, 2.05rem);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+/* Focused by script after a step completes, so a screen reader starts there;
+   not a control, so no ring. */
+.uf-auth-title:focus {
+  outline: none;
+}
+.uf-auth-lede {
+  margin-top: 0.6rem;
+  font-size: 1rem;
+  line-height: 1.55;
+  letter-spacing: -0.012em;
+  color: var(--uf-lede);
+}
+.uf-auth-lede strong {
+  font-weight: 640;
+  color: var(--uf-tour-fg);
+  overflow-wrap: anywhere;
+}
+
+/* ── The form ──────────────────────────────────────────────────────────── */
+
+.uf-auth-form {
+  display: grid;
+  gap: 1.2rem;
+  margin-top: 1.75rem;
+}
+.uf-auth-field {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+}
+.uf-auth-label {
+  justify-self: start;
+  font-size: 0.93rem;
+  font-weight: 560;
+  letter-spacing: -0.012em;
+  color: var(--uf-tour-fg);
+}
+.uf-auth-control {
+  position: relative;
+}
+.uf-auth-input {
+  width: 100%;
+  min-height: 2.95rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--uf-auth-field-line);
+  border-radius: 0.7rem;
+  background: var(--uf-tour-bg);
+  color: var(--uf-tour-fg);
+  /* 16 px: anything smaller makes iOS Safari zoom the page on focus. */
+  font: inherit;
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.uf-auth-input::placeholder {
+  /* The hint colour: 4.5:1 or better on the field in both themes. */
+  color: var(--uf-small);
+}
+.uf-auth-input:hover {
+  border-color: var(--uf-auth-field-hover);
+}
+.uf-auth-input[aria-invalid="true"] {
+  border-color: var(--uf-down);
+}
+.uf-auth .uf-auth-input:focus-visible {
+  /* Transparent rather than none, so forced-colors mode still draws it. */
+  outline: 2px solid transparent;
+  outline-offset: 0;
+  border-color: var(--uf-focus);
+  box-shadow: 0 0 0 3px var(--uf-auth-ring);
+}
+.uf-auth-input-password {
+  padding-right: 3.1rem;
+}
+/* Edge's own reveal button would sit beside ours. */
+.uf-auth-input::-ms-reveal {
+  display: none;
+}
+/* Autofilled fields keep the page's colours, tinted so they read as filled. */
+.uf-auth-input:-webkit-autofill,
+.uf-auth-input:-webkit-autofill:hover {
+  -webkit-text-fill-color: var(--uf-tour-fg);
+  caret-color: var(--uf-tour-fg);
+  box-shadow: 0 0 0 100rem var(--uf-auth-autofill) inset;
+}
+.uf-auth .uf-auth-input:-webkit-autofill:focus {
+  box-shadow:
+    0 0 0 100rem var(--uf-auth-autofill) inset,
+    0 0 0 3px var(--uf-auth-ring);
+}
+.uf-auth-input:autofill {
+  box-shadow: 0 0 0 100rem var(--uf-auth-autofill) inset;
+}
+
+.uf-auth-reveal {
+  position: absolute;
+  top: 50%;
+  right: 0.3rem;
+  display: grid;
+  place-items: center;
+  width: 2.45rem;
+  height: 2.45rem;
+  border-radius: 0.55rem;
+  color: var(--uf-small);
+  cursor: pointer;
+  transform: translateY(-50%);
+  touch-action: manipulation;
+}
+.uf-auth-reveal:hover {
+  color: var(--uf-tour-fg);
+  background: var(--uf-button-hover);
+}
+.uf-auth-reveal svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.uf-auth-hint {
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: var(--uf-small);
+}
+.uf-auth-field-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  font-size: 0.875rem;
+  font-weight: 520;
+  line-height: 1.4;
+  color: var(--uf-down-text);
+}
+.uf-auth-field-error svg {
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+  margin-top: 0.1rem;
+}
+.uf-auth-field-after {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ── Buttons and links ─────────────────────────────────────────────────── */
+
+.uf-auth-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  width: 100%;
+  min-height: 2.95rem;
+  padding: 0.6rem 1.2rem;
+  border: 1px solid transparent;
+  border-radius: 99rem;
+  font: inherit;
+  font-size: 0.98rem;
+  font-weight: 550;
+  letter-spacing: -0.012em;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    opacity 0.15s;
+}
+.uf-auth-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+/* Busy, not unavailable: full strength, with the spinner and its label. */
+.uf-auth-button[data-pending] {
+  cursor: progress;
+  opacity: 1;
+}
+.uf-auth-primary {
+  margin-top: 0.3rem;
+  border-color: var(--uf-signup-line);
+  background: var(--uf-signup-bg);
+  color: #fff;
+  box-shadow: inset 0 1px 0 #ffffff15;
+}
+.uf-auth-primary:hover:not(:disabled) {
+  background: var(--uf-signup-hover);
+}
+.uf-auth-secondary {
+  border-color: var(--uf-button-line);
+  background: none;
+  color: var(--uf-tour-fg);
+}
+.uf-auth-secondary:hover:not(:disabled) {
+  background: var(--uf-button-hover);
+}
+.uf-auth-button-compact {
+  width: auto;
+  min-height: 2.5rem;
+  padding: 0.45rem 1rem;
+  font-size: 0.92rem;
+}
+.uf-auth-spinner {
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+}
+.uf-auth-provider {
+  flex-shrink: 0;
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.uf-auth-link {
+  /* Taller to tap than the text it sits in (24 px or more). On an inline link
+     the padding moves nothing around it. */
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 560;
+  color: var(--uf-accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.uf-auth-link:hover {
+  text-decoration-color: currentColor;
+}
+.uf-auth-field-after .uf-auth-link {
+  font-size: 0.9rem;
+}
+/* A button, or a flex item, would grow by that padding: take it back. */
+button.uf-auth-link,
+.uf-auth-field-after .uf-auth-link {
+  margin-block: -0.25rem;
+}
+
+.uf-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin: 1.5rem 0 1.1rem;
+  font-size: 0.86rem;
+  color: var(--uf-small);
+}
+.uf-auth-divider::before,
+.uf-auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--uf-card-line);
+}
+.uf-auth-social {
+  display: grid;
+  gap: 0.65rem;
+}
+.uf-auth-social + .uf-auth-notice {
+  margin-top: 0.9rem;
+}
+
+/* Sign in ⇄ Sign up */
+/* When the line wraps (320 px), the link moves down whole rather than split. */
+.uf-auth-switch .uf-auth-link {
+  white-space: nowrap;
+}
+.uf-auth-switch {
+  margin-top: 1.75rem;
+  padding-top: 1.3rem;
+  border-top: 1px solid var(--uf-card-line);
+  text-align: center;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  color: var(--uf-lede);
+}
+
+/* ── Messages ──────────────────────────────────────────────────────────── */
+
+.uf-auth-notice {
+  --uf-auth-tone: var(--uf-accent);
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--uf-auth-tone) 40%, var(--uf-card));
+  border-radius: 0.8rem;
+  background: color-mix(in srgb, var(--uf-auth-tone) 10%, var(--uf-card));
+  color: var(--uf-tour-fg);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  letter-spacing: -0.008em;
+}
+.uf-auth-notice[data-tone="error"] {
+  --uf-auth-tone: var(--uf-down);
+}
+.uf-auth-notice[data-tone="warning"] {
+  --uf-auth-tone: var(--uf-warn);
+}
+.uf-auth-notice[data-tone="success"] {
+  --uf-auth-tone: var(--uf-ok);
+}
+.uf-auth-notice-icon {
+  flex: 0 0 auto;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-top: 0.1rem;
+  color: var(--uf-auth-tone);
+}
+.uf-auth-notice-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.uf-auth-notice-heading {
+  font-weight: 620;
+}
+.uf-auth-notice-body > p + p {
+  margin-top: 0.35rem;
+}
+.uf-auth-notice .uf-auth-button {
+  margin-top: 0.75rem;
+}
+.uf-auth-notice-problem {
+  margin-top: 0.5rem;
+  font-weight: 560;
+  color: var(--uf-down-text);
+}
+
+/* ── After sign-up: where the link went, and what to do next ──────────── */
+
+.uf-auth-steps {
+  counter-reset: uf-auth-step;
+  display: grid;
+  gap: 0.85rem;
+  margin-top: 1.5rem;
+  padding: 1.05rem 1.1rem;
+  border: 1px solid var(--uf-card-line);
+  border-radius: 0.9rem;
+  background: var(--uf-example);
+}
+.uf-auth-steps-heading {
+  margin-top: 1.5rem;
+  font-size: 0.93rem;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+.uf-auth-steps-heading + .uf-auth-steps {
+  margin-top: 0.6rem;
+}
+.uf-auth-steps li {
+  display: grid;
+  grid-template-columns: 1.6rem minmax(0, 1fr);
+  gap: 0.7rem;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  counter-increment: uf-auth-step;
+}
+.uf-auth-steps li::before {
+  content: counter(uf-auth-step);
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin-top: -0.02rem;
+  border-radius: 50%;
+  background: var(--uf-badge-bg);
+  color: var(--uf-badge-fg);
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+.uf-auth-steps strong {
+  font-weight: 620;
+}
+.uf-auth-notes {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: 1.2rem;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--uf-lede);
+}
+
+/* ── Phones ────────────────────────────────────────────────────────────── */
+
+@media (max-width: 30rem) {
+  .uf-auth-main {
+    padding: 1.25rem 0.75rem 2.5rem;
+  }
+  .uf-auth-card {
+    padding: 1.4rem 1.1rem 1.5rem;
+    border-radius: 1rem;
+  }
+  .uf-auth-form {
+    margin-top: 1.4rem;
+  }
+}
+@media (max-width: 21.5rem) {
+  .uf-auth-main {
+    padding-inline: 0.6rem;
+  }
+  .uf-auth-card {
+    padding-inline: 0.95rem;
+  }
+  .uf-auth-steps {
+    padding-inline: 0.85rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uf-auth * {
+    transition: none !important;
+  }
+  .uf-auth-spinner {
+    animation-duration: 2.4s;
+  }
+}
