@@ -1,5 +1,6 @@
 /**
- * Light/dark theme for the marketing homepage.
+ * Light/dark theme for the marketing homepage, carried into /sign-in and
+ * /sign-up (components/auth/account-shell.tsx reads the same cookie).
  *
  * Until a visitor picks one, the page follows the system setting: app/page.tsx
  * renders `data-theme="system"` and globals.css applies the light tokens under
@@ -10,8 +11,8 @@
  * Pressing Light or Dark stores the choice in a cookie rather than
  * localStorage, so the SERVER renders it on every later visit. The switch
  * writes the cookie in the browser; without JavaScript its form POSTs to
- * /theme, which sets the same cookie server-side. Only the homepage reads it —
- * the dashboard and auth pages stay dark.
+ * /theme, which sets the same cookie server-side. Only the homepage, sign-in
+ * and sign-up read it — the dashboard and the other auth pages stay dark.
  */
 export type ThemeChoice = "light" | "dark";
 

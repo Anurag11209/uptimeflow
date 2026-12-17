@@ -1,6 +1,8 @@
 @import "tailwindcss";
 /* The homepage: header, product tour and the sections below (the approved prototype). */
 @import "./home.css";
+/* Sign in and sign up, in the homepage's palette. */
+@import "./auth.css";
 
 @theme {
   --color-ink: #0a0f1c;
@@ -21,7 +23,8 @@
 }
 
 /*
- * Light theme — homepage only. app/page.tsx renders `data-theme` on its root:
+ * Light theme — the homepage, /sign-in and /sign-up. Each renders
+ * `data-theme` on its root (app/page.tsx, components/auth/account-shell.tsx):
  * "light" or "dark" when the visitor pressed one (the `uf-theme` cookie, see
  * lib/theme.ts), otherwise "system", which follows prefers-color-scheme with no
  * script at all. Every other page has no such root and stays on the dark tokens
