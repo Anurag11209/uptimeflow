@@ -1,19 +1,21 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { BarChart3, BellRing, Globe2, LayoutPanelTop, ShieldCheck } from "lucide-react";
 import { LogoMark, Wordmark } from "@/components/brand/logo";
-import { DashboardDemo } from "@/components/home/dashboard-demo";
+import { Pricing } from "@/components/home/pricing";
+import { ProductTour } from "@/components/home/product-tour";
 import { SiteHeader } from "@/components/home/site-header";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button-link";
-import { PulseLine } from "@/components/pulse-line";
+import { THEME_COOKIE, themeSetting } from "@/lib/theme";
 
 // The homepage carries the product name; the rest of the app still uses the
 // root layout's title template.
 export const metadata: Metadata = {
-  title: { absolute: "Uptime Flow · Uptime monitoring, incidents and status pages" },
+  title: { absolute: "Uptime Flow · Monitoring & incident management" },
   description:
-    "Multi-region uptime monitoring, incident management, on-call escalation and status pages for teams that cannot afford to be down.",
+    "Explore how Uptime Flow monitors services, alerts your team to an outage, and keeps customers informed through recovery.",
 };
 
 const REGIONS = [
@@ -52,76 +54,18 @@ const FEATURES = [
   },
 ];
 
-export default function LandingPage() {
+export default async function LandingPage() {
+  // Rendered in the visitor's chosen theme, or "system" to follow their OS
+  // until they choose (lib/theme.ts); globals.css keys the light tokens off
+  // data-theme, so there is no flash and no script before paint.
+  const theme = themeSetting((await cookies()).get(THEME_COOKIE)?.value);
+
   return (
-    <div className="flex min-h-screen flex-col">
-      <SiteHeader />
+    <div data-theme-root data-theme={theme} className="flex min-h-screen flex-col">
+      <SiteHeader theme={theme} />
 
       <main className="flex-1">
-        {/* Hero Section */}
-        <section className="mx-auto w-full max-w-6xl px-4 pb-14 pt-16 sm:px-6 sm:pt-20 lg:pb-20 lg:pt-28">
-          <div className="max-w-3xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-brand/30 bg-brand/10 px-3 py-1 text-xs font-medium text-brand">
-              <span className="status-dot size-1.5 rounded-full bg-up" />
-              <span>Global Uptime &amp; Incident Platform</span>
-            </div>
-
-            <h1 className="mt-5 font-[family-name:var(--font-display)] text-4xl font-semibold tracking-tight sm:text-6xl text-text leading-[1.1]">
-              Know your stack is up before your customers notice downtime.
-            </h1>
-
-            <p className="mt-6 text-lg leading-relaxed text-muted max-w-2xl">
-              Real-time multi-region monitoring, automated incident triage, team on-call escalation policies, and white-labeled status pages for engineering teams that cannot afford downtime.
-            </p>
-
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
-              <ButtonLink href="/sign-up" size="lg" className="px-6">
-                Start monitoring free
-              </ButtonLink>
-              <ButtonLink href="#demo" variant="secondary" size="lg">
-                View dashboard demo
-              </ButtonLink>
-            </div>
-          </div>
-
-          <div className="mt-14 max-w-3xl">
-            <PulseLine />
-          </div>
-        </section>
-
-        {/* Dashboard demo (sample data) */}
-        <section
-          id="demo"
-          aria-labelledby="demo-heading"
-          className="mx-auto w-full max-w-6xl scroll-mt-20 px-4 pb-20 sm:px-6"
-        >
-          <div className="max-w-2xl">
-            <p className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-wider text-brand">
-              Dashboard demo
-            </p>
-            <h2
-              id="demo-heading"
-              className="mt-2 font-[family-name:var(--font-display)] text-2xl font-semibold tracking-tight text-text sm:text-3xl"
-            >
-              Every endpoint, incident and <span className="whitespace-nowrap">on-call</span>{" "}
-              hand-off on one screen
-            </h2>
-            <p className="mt-2 text-sm leading-relaxed text-muted">
-              This is the overview your team opens first, filled with sample data for a fictional
-              company so you can see how it reads before you connect your own services.
-            </p>
-          </div>
-
-          <DashboardDemo className="mt-8" />
-
-          <p className="mt-4 text-center text-xs text-muted">
-            Sample data for illustration.{" "}
-            <Link href="/sign-up" className="text-brand hover:underline">
-              Create a free organization
-            </Link>{" "}
-            to monitor your own endpoints.
-          </p>
-        </section>
+        <ProductTour />
 
         {/* Live Probe Grid Preview */}
         <section id="regions" className="scroll-mt-16 border-y border-line-soft bg-panel/60 py-12">
@@ -138,10 +82,18 @@ export default function LandingPage() {
                   Sub-second regional health probes running continuously across tier-1 edge nodes.
                 </p>
               </div>
-              <div className="flex items-center gap-2 font-[family-name:var(--font-mono)] text-xs text-up">
-                <span className="status-dot size-2 rounded-full bg-up" />
-                <span>ALL PROBE REGIONS OPERATIONAL</span>
-              </div>
+              {/* A fixed indicator, not a live check: it says so itself. */}
+              <p className="flex items-center gap-2 font-[family-name:var(--font-mono)] text-xs">
+                <span
+                  className="status-dot size-2 shrink-0 rounded-full bg-up"
+                  aria-hidden="true"
+                />
+                <span>
+                  <span className="font-semibold text-brand">Sample status</span>
+                  <span className="text-muted"> · </span>
+                  <span className="text-up">All probe regions operational</span>
+                </span>
+              </p>
             </div>
 
             <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -196,14 +148,14 @@ export default function LandingPage() {
                   <h3 className="font-[family-name:var(--font-display)] text-base font-semibold text-text">
                     {feat.title}
                   </h3>
-                  <p className="text-xs leading-relaxed text-muted">
-                    {feat.description}
-                  </p>
+                  <p className="text-xs leading-relaxed text-muted">{feat.description}</p>
                 </div>
               );
             })}
           </div>
         </section>
+
+        <Pricing />
 
         {/* CTA Card */}
         <section className="mx-auto w-full max-w-6xl px-4 pb-20 sm:px-6">
