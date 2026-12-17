@@ -1,6 +1,7 @@
 /*
- * Homepage header and product tour, ported from the approved prototype
- * (uptime-flow-theme-preview.html). Plain CSS rather than utilities: the
+ * The homepage: header and product tour ported from the approved prototype
+ * (uptime-flow-theme-preview.html), then the sections below it and the footer
+ * in the same type, palette and widths. Plain CSS rather than utilities: the
  * design leans on layered gradients, clip-paths and a 3D tablet that utility
  * classes would only obscure. Every class is prefixed `uf-`.
  *
@@ -33,7 +34,8 @@
   --uf-switch-on-shadow: none;
   --uf-signup-bg: linear-gradient(180deg, #666bd1, #565bc0);
   --uf-signup-line: #8187dc;
-  --uf-signup-hover: #696fda;
+  /* White text on it: 4.76:1 (#696fda was 4.30:1, under the 4.5:1 minimum). */
+  --uf-signup-hover: #6368cf;
   --uf-menu-line: #dddde8;
   --uf-sheet-bg: #10111b;
   --uf-sheet-line: #282935;
@@ -84,6 +86,29 @@
   --uf-tab-on-fg: #f5f0ff;
   --uf-tab-on-bg: #3a374a;
   --uf-tab-on-line: #555068;
+
+  /* Sections below the tour, and the footer */
+  --uf-card: #161621;
+  --uf-card-line: #2c2b3b;
+  --uf-example: #1d1c29;
+  --uf-small: #a9a7ba;
+  --uf-badge-bg: #2a2740;
+  --uf-badge-fg: #d3ccf7;
+  --uf-down: #e5767a;
+  --uf-down-text: #f2a7a9;
+  --uf-warn: #d9a548;
+  --uf-step-line: #3d3a50;
+  --uf-button-line: #4a4761;
+  --uf-button-hover: #1f1e2c;
+  --uf-final-line: #353247;
+  --uf-final-bg:
+    radial-gradient(ellipse at 84% 8%, #3d3452, transparent 55%),
+    linear-gradient(140deg, #26233a, #1c1a29 65%, #161520);
+  --uf-footer-bg: #171620;
+  --uf-footer-fg: #bdb7c9;
+  --uf-footer-line: #363243;
+  --uf-footer-link: #d0cadc;
+  --uf-footer-heading: #f0eff8;
 
   @variant light-page {
     --uf-header-bg: #fbfbfd;
@@ -157,6 +182,28 @@
     --uf-tab-on-fg: #35304f;
     --uf-tab-on-bg: #ffffff;
     --uf-tab-on-line: #dedce6;
+
+    --uf-card: #ffffff;
+    --uf-card-line: #e2e2eb;
+    --uf-example: #f8f8fb;
+    --uf-small: #5c5b6e;
+    --uf-badge-bg: #eeecf8;
+    --uf-badge-fg: #4a4480;
+    --uf-down: #c03d36;
+    --uf-down-text: #a8281f;
+    --uf-warn: #b0761a;
+    --uf-step-line: #d3d1e3;
+    --uf-button-line: #cdcbdb;
+    --uf-button-hover: #f0eff6;
+    --uf-final-line: #dbdbea;
+    --uf-final-bg:
+      radial-gradient(ellipse at 83% 5%, #ffffff 0, transparent 50%),
+      linear-gradient(142deg, #f1f1f6 3%, #e8e8f1 45%, #e0deee 100%);
+    --uf-footer-bg: #f6f6f8;
+    --uf-footer-fg: #5f5e6c;
+    --uf-footer-line: #e5e4eb;
+    --uf-footer-link: #4f4b63;
+    --uf-footer-heading: #222133;
   }
 }
 
@@ -174,7 +221,9 @@
  * they point to on <body>.
  */
 .uf-header,
-.uf-tour {
+.uf-tour,
+.uf-lower,
+.uf-footer {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
   line-height: normal;
   -webkit-font-smoothing: auto;
@@ -512,6 +561,20 @@ summary.uf-link {
   }
   .uf-menu {
     width: 2.25rem;
+  }
+}
+/* 320 px phones: the wordmark at 85% keeps the menu button on screen. */
+@media (max-width: 21.5rem) {
+  .uf-bar {
+    padding-inline: 0.6rem;
+  }
+  .uf-bar .uf-brand {
+    gap: 0.38rem;
+    font-size: 1rem;
+  }
+  .uf-bar .uf-mark {
+    width: 1.4rem;
+    height: 1.36rem;
   }
 }
 
@@ -1133,9 +1196,732 @@ summary.uf-link {
   }
 }
 
+/* ── Below the tour: regions, alerts, pricing, FAQ, final action ──────── */
+
+/* Overscroll and any gap show the page's own background, not the app's. */
+body:has([data-theme-root]) {
+  background: var(--uf-tour-bg);
+}
+.uf-lower {
+  background: var(--uf-tour-bg);
+  color: var(--uf-tour-fg);
+}
+.uf-lower :focus-visible,
+.uf-footer :focus-visible {
+  outline: 3px solid var(--uf-focus);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+/* The tour's width at every breakpoint, so each section lines up with the headline. */
+.uf-wrap {
+  width: min(100% - clamp(2.75rem, 8vw, 10rem), 96rem);
+  margin-inline: auto;
+}
+.uf-section {
+  --uf-card-gap: clamp(0.75rem, 2vw, 1.5rem);
+  padding-bottom: clamp(3.25rem, 6vw, 6rem);
+}
+.uf-section > .uf-wrap {
+  border-top: 1px solid var(--uf-rule);
+  padding-top: clamp(2.5rem, 5vw, 4.75rem);
+}
+/* Heading beside its content, in the hero's proportions. */
+.uf-split {
+  display: grid;
+  grid-template-columns: minmax(18rem, 0.78fr) minmax(0, 1.48fr);
+  align-items: start;
+  gap: clamp(2rem, 4vw, 5.5rem);
+}
+/* Heading at the left, its summary at the right, sharing a last baseline. */
+.uf-section-intro {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: last baseline;
+  gap: 1.1rem var(--uf-card-gap);
+}
+.uf-split > .uf-section-intro {
+  display: block;
+}
+.uf-section-intro h2 {
+  margin-top: 1rem;
+  max-width: 20ch;
+  font-size: clamp(2.2rem, 3.5vw, 3.5rem);
+  font-weight: 585;
+  line-height: 1.03;
+  letter-spacing: -0.055em;
+  text-wrap: balance;
+}
+.uf-section-lede {
+  max-width: 46ch;
+  font-size: clamp(1rem, 1.2vw, 1.13rem);
+  line-height: 1.6;
+  letter-spacing: -0.015em;
+  color: var(--uf-lede);
+}
+.uf-section-lede + .uf-section-lede {
+  margin-top: 0.85rem;
+}
+.uf-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.6rem;
+  border-radius: 99rem;
+  background: var(--uf-badge-bg);
+  color: var(--uf-badge-fg);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+}
+.uf-dot-down {
+  background: var(--uf-down);
+}
+
+/* Regions */
+.uf-probes-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1.5rem;
+  margin-bottom: 1rem;
+}
+.uf-probes-head h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.65rem;
+  font-size: 1.2rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.uf-probes-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+  color: var(--uf-ok-text);
+}
+.uf-probes-sample {
+  font-weight: 600;
+  color: var(--uf-category);
+}
+.uf-probes {
+  margin-top: clamp(1.75rem, 3.5vw, 3rem);
+}
+.uf-probe-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--uf-card-gap);
+}
+.uf-probe {
+  container-type: inline-size;
+  padding: 1rem 1.1rem 1.1rem;
+  border: 1px solid var(--uf-card-line);
+  border-radius: 0.85rem;
+  background: var(--uf-card);
+}
+/*
+ * Each card lays itself out by its own width: location, response time and
+ * result in one row on a wide card; location above the other two on a
+ * phone; one under another on a narrow card. Labels share a line and values
+ * a baseline wherever they sit side by side.
+ */
+.uf-probe dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 1.6rem;
+}
+.uf-probe dl > div {
+  display: contents;
+}
+.uf-probe-where dd,
+.uf-probe-time dd {
+  margin-bottom: 0.9rem;
+}
+@container (min-width: 13.5rem) {
+  .uf-probe dl {
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
+  .uf-probe-where dt,
+  .uf-probe-where dd {
+    grid-column: 1 / -1;
+  }
+  .uf-probe-time dd {
+    margin-bottom: 0;
+  }
+  .uf-probe-time dt {
+    grid-area: 3 / 1;
+  }
+  .uf-probe-time dd {
+    grid-area: 4 / 1;
+  }
+  .uf-probe-state dt {
+    grid-area: 3 / 2;
+  }
+  .uf-probe-state dd {
+    grid-area: 4 / 2;
+  }
+}
+@container (min-width: 24rem) {
+  .uf-probe dl {
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+  }
+  .uf-probe-where dd {
+    margin-bottom: 0;
+  }
+  .uf-probe-where dt {
+    grid-area: 1 / 1;
+  }
+  .uf-probe-where dd {
+    grid-area: 2 / 1;
+  }
+  .uf-probe-time dt {
+    grid-area: 1 / 2;
+  }
+  .uf-probe-time dd {
+    grid-area: 2 / 2;
+  }
+  .uf-probe-state dt {
+    grid-area: 1 / 3;
+  }
+  .uf-probe-state dd {
+    grid-area: 2 / 3;
+  }
+}
+.uf-probe dt {
+  font-size: 0.76rem;
+  color: var(--uf-small);
+}
+.uf-probe dd {
+  margin-top: 0.25rem;
+  font-size: 1rem;
+  font-weight: 580;
+  letter-spacing: -0.025em;
+}
+.uf-probe .uf-probe-ms {
+  font-size: 1.6rem;
+  line-height: 1;
+  font-weight: 575;
+  letter-spacing: -0.05em;
+  font-variant-numeric: tabular-nums;
+}
+.uf-probe-ms small {
+  font-size: 0.6em;
+  font-weight: 450;
+  letter-spacing: -0.02em;
+  color: var(--uf-small);
+}
+.uf-probe .uf-probe-result {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: var(--uf-ok-text);
+}
+.uf-footnote {
+  margin-top: 0.9rem;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--uf-small);
+}
+
+/* Alerts and status pages: three moments, then the two answers. */
+.uf-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem clamp(1rem, 2.5vw, 2.5rem);
+  margin-top: clamp(1.75rem, 3.5vw, 3rem);
+}
+.uf-steps li {
+  position: relative;
+  padding-top: 1.2rem;
+  border-top: 2px solid var(--uf-step-line);
+}
+.uf-steps li::before {
+  content: "";
+  position: absolute;
+  top: -0.4rem;
+  left: 0;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: var(--uf-down);
+  box-shadow: 0 0 0 3px var(--uf-tour-bg);
+}
+.uf-steps li:nth-child(2)::before {
+  background: var(--uf-warn);
+}
+.uf-steps li:nth-child(3)::before {
+  background: var(--uf-ok);
+}
+.uf-steps time {
+  display: block;
+  font:
+    0.8rem/1.5 ui-monospace,
+    "SFMono-Regular",
+    Consolas,
+    monospace;
+  color: var(--uf-small);
+}
+.uf-steps strong {
+  display: block;
+  margin-top: 0.3rem;
+  font-size: 1.08rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.uf-steps p {
+  margin-top: 0.3rem;
+  max-width: 34ch;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  color: var(--uf-lede);
+}
+.uf-answers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--uf-card-gap);
+  margin-top: clamp(2rem, 4vw, 3.25rem);
+}
+.uf-answer {
+  display: flex;
+  flex-direction: column;
+  padding: clamp(1.2rem, 2.2vw, 2rem);
+  border: 1px solid var(--uf-card-line);
+  border-radius: 1.1rem;
+  background: var(--uf-card);
+}
+.uf-answer h3 {
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.uf-answer > p {
+  margin: 0.6rem 0 1.4rem;
+  max-width: 54ch;
+  font-size: 0.98rem;
+  line-height: 1.6;
+  color: var(--uf-lede);
+}
+.uf-example {
+  margin-top: auto;
+  padding: 0.95rem 1.05rem 1rem;
+  border: 1px solid var(--uf-card-line);
+  border-radius: 0.8rem;
+  background: var(--uf-example);
+}
+.uf-example-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+  font-size: 0.8rem;
+  color: var(--uf-small);
+}
+.uf-example-kind {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.9rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--uf-down-text);
+}
+.uf-example-title {
+  margin-top: 0.3rem;
+  font-size: 1.12rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.uf-example-top + .uf-example-title {
+  margin-top: 0.9rem;
+}
+.uf-example-body {
+  margin-top: 0.25rem;
+  font-size: 0.93rem;
+  line-height: 1.5;
+  color: var(--uf-lede);
+}
+.uf-example-foot {
+  margin-top: 0.75rem;
+  font-size: 0.82rem;
+  color: var(--uf-small);
+}
+.uf-example-component {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  margin-top: 0.85rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--uf-card-line);
+  font-size: 0.9rem;
+  font-weight: 540;
+}
+.uf-example-ok {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 500;
+  color: var(--uf-ok-text);
+}
+
+/* Pricing */
+.uf-plans {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--uf-card-gap);
+  margin-top: clamp(1.75rem, 3.5vw, 3rem);
+}
+.uf-plan {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: clamp(1.2rem, 1.8vw, 1.6rem);
+  border: 1px solid var(--uf-card-line);
+  border-radius: 1.1rem;
+  background: var(--uf-card);
+}
+.uf-plan h3 {
+  font-size: 1.12rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.uf-plan-price {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  margin-top: 0.65rem;
+}
+.uf-plan-price strong {
+  font-size: clamp(2.3rem, 2.8vw, 2.75rem);
+  font-weight: 585;
+  line-height: 1;
+  letter-spacing: -0.055em;
+  font-variant-numeric: tabular-nums;
+}
+.uf-plan-price span {
+  font-size: 0.95rem;
+  color: var(--uf-small);
+}
+.uf-plan-limits {
+  margin-top: 1.2rem;
+  padding: 0.35rem 0;
+  border-block: 1px solid var(--uf-card-line);
+}
+.uf-plan-limits > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.42rem 0;
+}
+.uf-plan-limits dt {
+  font-size: 0.93rem;
+  color: var(--uf-lede);
+}
+.uf-plan-limits dd {
+  font-size: 1.02rem;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.uf-plan-features {
+  display: grid;
+  gap: 0.6rem;
+  margin: 1.1rem 0 1.6rem;
+}
+.uf-plan-features li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  font-size: 0.93rem;
+  line-height: 1.4;
+}
+.uf-plan-features svg {
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+  margin-top: 0.1rem;
+  stroke-width: 2.25;
+}
+.uf-plan-features [data-included="true"] svg {
+  color: var(--uf-ok);
+}
+.uf-plan-features [data-included="false"] {
+  color: var(--uf-small);
+}
+.uf-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0.6rem 1.2rem;
+  border: 1px solid transparent;
+  border-radius: 99rem;
+  font-size: 0.95rem;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.uf-plan .uf-button {
+  margin-top: auto;
+}
+.uf-button-primary {
+  background: var(--uf-primary-bg);
+  color: var(--uf-primary-fg);
+}
+.uf-button-primary:hover {
+  background: var(--uf-primary-hover);
+}
+.uf-button-secondary {
+  border-color: var(--uf-button-line);
+  color: var(--uf-tour-fg);
+}
+.uf-button-secondary:hover {
+  background: var(--uf-button-hover);
+}
+
+/* FAQ: native <details>, so each question is a button with no script. */
+.uf-faq-item {
+  border-bottom: 1px solid var(--uf-rule);
+}
+.uf-faq-item summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  min-height: 3.75rem;
+  padding: 1rem 0;
+  cursor: pointer;
+  list-style: none;
+  font-size: clamp(1.05rem, 1.3vw, 1.2rem);
+  font-weight: 560;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
+  touch-action: manipulation;
+}
+.uf-faq-item:first-child summary {
+  padding-top: 0.35rem;
+}
+.uf-faq-item summary::-webkit-details-marker {
+  display: none;
+}
+.uf-faq-item summary:hover {
+  color: var(--uf-accent);
+}
+.uf-faq-icon {
+  position: relative;
+  flex: 0 0 1.9rem;
+  height: 1.9rem;
+  border: 1px solid var(--uf-button-line);
+  border-radius: 50%;
+  color: var(--uf-tour-fg);
+}
+.uf-faq-icon::before,
+.uf-faq-icon::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0.7rem;
+  height: 1.5px;
+  background: currentColor;
+  transform: translate(-50%, -50%);
+  transition: transform 0.16s;
+}
+.uf-faq-icon::after {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+.uf-faq-item[open] .uf-faq-icon::after {
+  transform: translate(-50%, -50%);
+}
+.uf-faq-item > p {
+  max-width: 62ch;
+  padding: 0 3rem 1.4rem 0;
+  font-size: 1rem;
+  line-height: 1.65;
+  color: var(--uf-lede);
+}
+
+/* Final action */
+.uf-final > .uf-wrap {
+  border-top: 0;
+  padding-top: 0;
+}
+.uf-final-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 2rem clamp(2rem, 5vw, 5rem);
+  padding: clamp(2rem, 5vw, 4.5rem);
+  border: 1px solid var(--uf-final-line);
+  border-radius: 1.4rem;
+  background: var(--uf-final-bg);
+}
+.uf-final-panel h2 {
+  font-size: clamp(2.5rem, 5vw, 4.75rem);
+  font-weight: 585;
+  line-height: 1;
+  letter-spacing: -0.065em;
+  text-wrap: balance;
+}
+.uf-final-panel h2 + p {
+  margin-top: 1.1rem;
+  max-width: 44ch;
+  font-size: clamp(1rem, 1.25vw, 1.15rem);
+  line-height: 1.6;
+  letter-spacing: -0.015em;
+  color: var(--uf-lede);
+}
+.uf-final-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.9rem;
+}
+.uf-final-actions .uf-primary {
+  margin-top: 0;
+}
+.uf-final-actions p {
+  font-size: 0.93rem;
+  color: var(--uf-lede);
+}
+.uf-final-actions p a {
+  color: var(--uf-tour-fg);
+  font-weight: 550;
+  text-decoration: underline;
+  text-decoration-color: var(--uf-button-line);
+  text-underline-offset: 3px;
+}
+.uf-final-actions p a:hover {
+  text-decoration-color: currentColor;
+}
+
+/* ── Footer ─────────────────────────────────────────────────────────────── */
+
+.uf-footer {
+  background: var(--uf-footer-bg);
+  border-top: 1px solid var(--uf-footer-line);
+  color: var(--uf-footer-fg);
+  font-size: 0.9rem;
+}
+.uf-footer-main {
+  display: grid;
+  grid-template-columns: minmax(16rem, 0.78fr) minmax(0, 1.48fr);
+  gap: 2rem clamp(2rem, 4vw, 5.5rem);
+  padding: clamp(2.5rem, 4vw, 3.5rem) 0 clamp(2rem, 3vw, 2.75rem);
+}
+.uf-footer-brand .uf-brand {
+  color: var(--uf-footer-heading);
+}
+.uf-footer-brand p {
+  margin-top: 0.85rem;
+  max-width: 30ch;
+  line-height: 1.55;
+}
+.uf-footer-nav {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem 2rem;
+}
+.uf-footer h2 {
+  font-size: 0.86rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--uf-footer-heading);
+}
+.uf-footer ul {
+  margin-top: 0.5rem;
+}
+.uf-footer li a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.25rem;
+  color: var(--uf-footer-link);
+  text-underline-offset: 3px;
+}
+.uf-footer li a:hover {
+  color: var(--uf-footer-heading);
+  text-decoration: underline;
+}
+.uf-footer-base {
+  padding: 1.1rem 0 1.6rem;
+  border-top: 1px solid var(--uf-footer-line);
+  font-size: 0.84rem;
+}
+
+@media (max-width: 64rem) {
+  .uf-wrap {
+    width: calc(100% - 3rem);
+  }
+  .uf-section-intro,
+  .uf-split,
+  .uf-footer-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .uf-plans {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 51rem) {
+  .uf-wrap {
+    width: min(calc(100% - 2.3rem), 43rem);
+  }
+  .uf-answers,
+  .uf-final-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .uf-final-panel {
+    align-items: start;
+  }
+}
+@media (max-width: 40rem) {
+  .uf-probe-list,
+  .uf-plans {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* The three moments read down the page, along a line on the left. */
+  .uf-steps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .uf-steps li {
+    padding: 0 0 1.35rem 1.35rem;
+    border-top: 0;
+    border-left: 2px solid var(--uf-step-line);
+  }
+  .uf-steps li:last-child {
+    padding-bottom: 0.2rem;
+  }
+  .uf-steps li::before {
+    top: 0.2rem;
+    left: -0.4rem;
+  }
+  .uf-faq-item > p {
+    padding-right: 0;
+  }
+  .uf-footer-nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 21.5rem) {
+  .uf-wrap {
+    width: calc(100% - 1.4rem);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .uf-header *,
-  .uf-tour * {
+  .uf-tour *,
+  .uf-lower *,
+  .uf-footer * {
     transition: none !important;
   }
 }

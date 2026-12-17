@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
-import Link from "next/link";
-import { BarChart3, BellRing, Globe2, LayoutPanelTop, ShieldCheck } from "lucide-react";
-import { LogoMark, Wordmark } from "@/components/brand/logo";
+import { Faq } from "@/components/home/faq";
+import { FinalAction } from "@/components/home/final-action";
+import { IncidentFlow } from "@/components/home/incident-flow";
 import { Pricing } from "@/components/home/pricing";
 import { ProductTour } from "@/components/home/product-tour";
+import { Regions } from "@/components/home/regions";
+import { SiteFooter } from "@/components/home/site-footer";
 import { SiteHeader } from "@/components/home/site-header";
-import { Badge } from "@/components/ui/badge";
-import { ButtonLink } from "@/components/ui/button-link";
 import { THEME_COOKIE, themeSetting } from "@/lib/theme";
 
 // The homepage carries the product name; the rest of the app still uses the
@@ -18,42 +18,13 @@ export const metadata: Metadata = {
     "Explore how Uptime Flow monitors services, alerts your team to an outage, and keeps customers informed through recovery.",
 };
 
-const REGIONS = [
-  { code: "iad", name: "N. Virginia", ping: "24ms" },
-  { code: "sfo", name: "San Francisco", ping: "18ms" },
-  { code: "lhr", name: "London", ping: "42ms" },
-  { code: "fra", name: "Frankfurt", ping: "48ms" },
-  { code: "sin", name: "Singapore", ping: "76ms" },
-  { code: "bom", name: "Mumbai", ping: "89ms" },
-];
-
-const FEATURES = [
-  {
-    icon: Globe2,
-    title: "Multi-Region Probes",
-    description:
-      "Synthetically check HTTP, TCP, SSL, and custom keywords across 8 global probe locations with sub-minute frequency.",
-  },
-  {
-    icon: BellRing,
-    title: "On-Call & Escalations",
-    description:
-      "Route critical incidents to rotation schedules via Slack, Discord, SMS, Webhooks, or PagerDuty without missed alerts.",
-  },
-  {
-    icon: LayoutPanelTop,
-    title: "Public Status Pages",
-    description:
-      "Communicate incidents and scheduled maintenance transparently under your own custom domain with automatic SSL.",
-  },
-  {
-    icon: BarChart3,
-    title: "SLA & Latency Analytics",
-    description:
-      "Deep percentile latency rollups (p50, p95, p99), regional heatmaps, and downloadable SLA availability reports.",
-  },
-];
-
+/**
+ * The public homepage: the approved header, hero and product tour, then one
+ * section per question a visitor has — what is checked, who is alerted and
+ * what customers see, what plans cost, common questions — and a last call to
+ * sign up. Every section is server-rendered; the only client code is the
+ * header's menus, the theme switch and the tour's tabs. Styles: app/home.css.
+ */
 export default async function LandingPage() {
   // Rendered in the visitor's chosen theme, or "system" to follow their OS
   // until they choose (lib/theme.ts); globals.css keys the light tokens off
@@ -66,139 +37,16 @@ export default async function LandingPage() {
 
       <main className="flex-1">
         <ProductTour />
-
-        {/* Live Probe Grid Preview */}
-        <section id="regions" className="scroll-mt-16 border-y border-line-soft bg-panel/60 py-12">
-          <div className="mx-auto w-full max-w-6xl px-4 sm:px-6">
-            <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
-              <div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <p className="font-[family-name:var(--font-display)] text-lg font-semibold text-text">
-                    Global Distributed Telemetry
-                  </p>
-                  <Badge tone="brand">Sample data</Badge>
-                </div>
-                <p className="mt-1 text-xs text-muted">
-                  Sub-second regional health probes running continuously across tier-1 edge nodes.
-                </p>
-              </div>
-              {/* A fixed indicator, not a live check: it says so itself. */}
-              <p className="flex items-center gap-2 font-[family-name:var(--font-mono)] text-xs">
-                <span
-                  className="status-dot size-2 shrink-0 rounded-full bg-up"
-                  aria-hidden="true"
-                />
-                <span>
-                  <span className="font-semibold text-brand">Sample status</span>
-                  <span className="text-muted"> · </span>
-                  <span className="text-up">All probe regions operational</span>
-                </span>
-              </p>
-            </div>
-
-            <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-              {REGIONS.map((r) => (
-                <div
-                  key={r.code}
-                  className="flex flex-col rounded-lg border border-line-soft bg-panel-2 p-3.5"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-[family-name:var(--font-mono)] text-xs uppercase font-medium text-text">
-                      {r.code}
-                    </span>
-                    <span className="size-1.5 rounded-full bg-up" />
-                  </div>
-                  <span className="mt-2 text-xs text-muted truncate">{r.name}</span>
-                  <span className="mt-1 font-[family-name:var(--font-mono)] text-[11px] text-brand">
-                    {r.ping}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            {/* These figures are fixed in REGIONS above, not measured. */}
-            <p className="mt-4 text-xs text-muted">
-              Response times shown are sample values for illustration, not live measurements.
-            </p>
-          </div>
-        </section>
-
-        {/* Core Features */}
-        <section id="features" className="mx-auto w-full max-w-6xl scroll-mt-16 px-4 py-20 sm:px-6">
-          <div className="max-w-xl">
-            <h2 className="font-[family-name:var(--font-display)] text-2xl font-semibold tracking-tight text-text sm:text-3xl">
-              Engineered for mission-critical reliability
-            </h2>
-            <p className="mt-2 text-sm text-muted">
-              Everything required to safeguard your production services from silent outages.
-            </p>
-          </div>
-
-          <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {FEATURES.map((feat) => {
-              const Icon = feat.icon;
-              return (
-                <div
-                  key={feat.title}
-                  className="flex flex-col gap-3 rounded-lg border border-line-soft bg-panel p-6 shadow-sm transition-colors hover:border-brand/40"
-                >
-                  <div className="grid size-10 place-items-center rounded-md border border-brand/30 bg-brand/10 text-brand">
-                    <Icon className="size-5" />
-                  </div>
-                  <h3 className="font-[family-name:var(--font-display)] text-base font-semibold text-text">
-                    {feat.title}
-                  </h3>
-                  <p className="text-xs leading-relaxed text-muted">{feat.description}</p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        <Pricing />
-
-        {/* CTA Card */}
-        <section className="mx-auto w-full max-w-6xl px-4 pb-20 sm:px-6">
-          <div className="rounded-xl border border-brand/40 bg-brand/5 p-8 sm:p-12 text-center flex flex-col items-center">
-            <div className="grid size-12 place-items-center rounded-full border border-brand/40 bg-brand/10 text-brand mb-4">
-              <ShieldCheck className="size-6" />
-            </div>
-            <h2 className="font-[family-name:var(--font-display)] text-2xl font-semibold sm:text-3xl text-text">
-              Guard your production infrastructure today.
-            </h2>
-            <p className="mt-3 max-w-md text-sm text-muted">
-              Set up your first monitor in under 60 seconds with zero credit card required.
-            </p>
-            <div className="mt-6 flex flex-wrap justify-center gap-3">
-              <ButtonLink href="/sign-up" size="lg">
-                Create free organization
-              </ButtonLink>
-              <ButtonLink href="/sign-in" variant="ghost" size="lg">
-                Sign in to existing account
-              </ButtonLink>
-            </div>
-          </div>
-        </section>
+        <div className="uf-lower">
+          <Regions />
+          <IncidentFlow />
+          <Pricing />
+          <Faq />
+          <FinalAction />
+        </div>
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-line-soft py-8">
-        <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-4 px-4 sm:flex-row sm:px-6 text-xs text-muted">
-          <div className="flex items-center gap-2">
-            <LogoMark className="size-6 rounded" />
-            <Wordmark className="text-sm" />
-          </div>
-          <div className="flex items-center gap-6">
-            <Link href="/sign-in" className="hover:text-text">
-              Sign In
-            </Link>
-            <Link href="/sign-up" className="hover:text-text">
-              Sign Up
-            </Link>
-          </div>
-          <p>© {new Date().getFullYear()} Uptime Flow. All rights reserved.</p>
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

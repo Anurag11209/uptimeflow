@@ -12,7 +12,10 @@ import { expect, test, type Page } from "@playwright/test";
  *    and a click elsewhere.
  *  - Hero: one sample incident in three views — Monitoring, Incident timeline
  *    and Public status page — picked by click, tap or keyboard.
- *  - Regions: the fixed indicator says it is a sample.
+ *  - Below the tour: regions, alerts and status pages, pricing, FAQ and a
+ *    last "Start monitoring", then the footer. Every sample figure is
+ *    labelled; the copy names only channels the product can deliver; every
+ *    link goes somewhere that exists; nothing scrolls sideways from 320 px up.
  *
  * `next dev` cannot show any of the hydrated behaviour: the CSP blocks the dev
  * runtime's eval, so nothing hydrates there.
@@ -82,7 +85,10 @@ test("shows the approved headline and navigation, with no CSP violations", async
 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("From alert to all clear.");
   await expect(page.locator("h1 em")).toHaveText("all clear.");
-  const start = page.getByRole("link", { name: "Start monitoring", exact: true });
+  // The hero has one call to action; the page's last section repeats it.
+  const start = page
+    .locator("#product-tour")
+    .getByRole("link", { name: "Start monitoring", exact: true });
   await expect(start).toHaveCount(1);
   await expect(start).toHaveAttribute("href", "/sign-up");
 
@@ -162,6 +168,26 @@ test.describe("theme", () => {
     await expect(root(page)).toHaveAttribute("data-theme", "dark");
     await expect.poll(() => tourBackground(page)).toBe(DARK_TOUR);
   });
+
+  test("reaches every section down to the footer", async ({ page }) => {
+    const backgrounds = () =>
+      page.evaluate(() =>
+        [".uf-tour", ".uf-lower", ".uf-plan", ".uf-footer"].map(
+          (selector) => getComputedStyle(document.querySelector(selector)!).backgroundColor,
+        ),
+      );
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/");
+    await hydrated(page);
+    await expect
+      .poll(backgrounds)
+      .toEqual([LIGHT_TOUR, LIGHT_TOUR, "rgb(255, 255, 255)", "rgb(246, 246, 248)"]);
+
+    await page.getByRole("button", { name: "Dark mode" }).click();
+    await expect
+      .poll(backgrounds)
+      .toEqual([DARK_TOUR, DARK_TOUR, "rgb(22, 22, 33)", "rgb(23, 22, 32)"]);
+  });
 });
 
 test.describe("demo views", () => {
@@ -232,6 +258,16 @@ test.describe("demo views", () => {
         await page.getByRole("tab", { name: view.tab, exact: true }).tap();
         await expectSelected(page, view);
       }
+    });
+
+    test("a FAQ answer opens and closes by tap", async ({ page }) => {
+      await page.goto("/");
+      const item = page.locator("#faq details").first();
+      await item.locator("summary").tap();
+      await expect(item).toHaveAttribute("open", "");
+      await expect(item.locator("p")).toBeVisible();
+      await item.locator("summary").tap();
+      await expect(item).not.toHaveAttribute("open");
     });
 
     test("a menu link below an expanded group still works by tap", async ({ page }) => {
@@ -333,6 +369,16 @@ test.describe("without JavaScript", () => {
     await expect.poll(() => tourBackground(page)).toBe(LIGHT_TOUR);
   });
 
+  test("the FAQ and the footer still work", async ({ page }) => {
+    await page.goto("/");
+    const item = page.locator("#faq details").nth(1);
+    await item.locator("summary").click();
+    await expect(item).toHaveAttribute("open", "");
+    await expect(item.locator("p")).toContainText("email, Slack, Discord or your own webhook");
+    await page.locator("footer").getByRole("link", { name: "Pricing" }).click();
+    await expect(page).toHaveURL(/#pricing$/);
+  });
+
   test("the mobile menu and its groups still open", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
@@ -341,5 +387,156 @@ test.describe("without JavaScript", () => {
     await expect(sheet.getByRole("link", { name: "Pricing" })).toBeVisible();
     await sheet.getByText("Resources", { exact: true }).click();
     await expect(sheet.getByRole("link", { name: "API reference" })).toBeVisible();
+  });
+});
+
+test.describe("below the tour", () => {
+  test("answers each question in order, with every sample labelled", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator(".uf-lower h2")).toHaveText([
+      "See how your service responds.",
+      "Who gets alerted, and what customers see",
+      "Start free, upgrade as your fleet grows",
+      "Questions before you start",
+      "Create your first monitor",
+    ]);
+
+    // Regions: each card says where the check ran, how long it took and what it found.
+    const regions = page.locator("#regions");
+    await expect(regions.getByText("Sample data", { exact: true })).toBeVisible();
+    const card = regions.locator(".uf-probe").first();
+    await expect(card.locator("dt")).toHaveText(["Location", "Response time", "Result"]);
+    await expect(card.locator("dd")).toHaveText(["N. America (East)", "98 ms", "Up · HTTP 200"]);
+    await expect(regions).toContainText("not live measurements or a list of available regions");
+
+    // Alerts: the demo's incident, and both examples labelled as samples.
+    const alerts = page.locator("#alerts");
+    await expect(alerts.locator(".uf-steps time")).toHaveText([
+      "10:12 UTC",
+      "10:15 UTC",
+      "10:20 UTC",
+    ]);
+    const alert = alerts.locator(".uf-example").first();
+    await expect(alert).toContainText("Sample alert");
+    await expect(alert).toContainText("Public API is down");
+    const update = alerts.locator(".uf-example").nth(1);
+    await expect(update).toContainText("Sample status page");
+    await expect(update).toContainText("Resolved · Public API");
+    await expect(update).toContainText("after an 8-minute interruption");
+  });
+
+  test("describes only alert channels the product can deliver", async ({ page }) => {
+    await page.goto("/");
+    // The worker has no SMS, voice, PagerDuty or Opsgenie transport, so no
+    // section offers them, pricing included.
+    for (const section of ["#regions", "#alerts", "#pricing", "#faq", ".uf-final"]) {
+      const text = await page.locator(section).textContent();
+      expect(text, section).not.toMatch(/\bSMS\b|\bvoice\b|PagerDuty|Opsgenie|Microsoft Teams|Telegram/i);
+    }
+    await expect(page.locator("#alerts")).toContainText("email, Slack, Discord or a webhook");
+    // No count of probe locations is claimed anywhere.
+    expect(await page.locator("main").textContent()).not.toMatch(/\d+\s+(global\s+)?(probe\s+)?locations/i);
+  });
+
+  test("pricing keeps every plan, price, limit and sign-up link", async ({ page }) => {
+    await page.goto("/");
+    const pricing = page.locator("#pricing");
+    await expect(pricing.locator("h3")).toHaveText(["Free", "Starter", "Growth", "Business"]);
+    await expect(pricing.locator(".uf-plan-price strong")).toHaveText(["$0", "$29", "$99", "$299"]);
+    await expect(pricing.locator(".uf-plan-price span")).toHaveText(Array(4).fill("/ month"));
+    const limits = (plan: number) => pricing.locator(".uf-plan").nth(plan).locator(".uf-plan-limits dd");
+    await expect(limits(0)).toHaveText(["10", "1", "1"]);
+    await expect(limits(1)).toHaveText(["50", "5", "1"]);
+    await expect(limits(2)).toHaveText(["250", "20", "10"]);
+    await expect(limits(3)).toHaveText(["Unlimited", "Unlimited", "Unlimited"]);
+    await expect(pricing.locator(".uf-plan").first().locator(".uf-plan-limits dt")).toHaveText([
+      "Monitors",
+      "Seats",
+      "Status pages",
+    ]);
+    // One capability row per card. The catalog's SMS, voice-call, SSO and
+    // advanced-analytics flags are not offered on the homepage.
+    await expect(pricing.locator(".uf-plan-features li")).toHaveText([
+      "Custom status-page domains (not included)",
+      "Custom status-page domains (not included)",
+      "Custom status-page domains",
+      "Custom status-page domains",
+    ]);
+    await expect(pricing).not.toContainText(/\bSMS\b|\bvoice\b|\bSSO\b|analytics/i);
+    const ctas = pricing.getByRole("link");
+    await expect(ctas).toHaveText(["Start free", "Get started", "Get started", "Get started"]);
+    for (const cta of await ctas.all()) await expect(cta).toHaveAttribute("href", "/sign-up");
+  });
+
+  test("the FAQ opens and closes from the keyboard", async ({ page }) => {
+    await page.goto("/");
+    const items = page.locator("#faq details");
+    await expect(items).toHaveCount(4);
+    const first = items.first();
+    await first.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await expect(first).toHaveAttribute("open", "");
+    await expect(first.locator("p")).toContainText("as often as every 30 seconds");
+    await page.keyboard.press("Space");
+    await expect(first).not.toHaveAttribute("open");
+    // Questions are in the Tab order, one after another.
+    await page.keyboard.press("Tab");
+    await expect(items.nth(1).locator("summary")).toBeFocused();
+  });
+
+  test("the last action and the footer go to destinations that exist", async ({ page }) => {
+    await page.goto("/");
+    const final = page.locator(".uf-final");
+    await expect(final.getByRole("link", { name: "Start monitoring", exact: true })).toHaveAttribute(
+      "href",
+      "/sign-up",
+    );
+    await expect(final.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in");
+
+    const footer = page.getByRole("navigation", { name: "Footer" });
+    const links = await footer.getByRole("link").evaluateAll((as) =>
+      as.map((a) => ({ label: a.textContent ?? "", href: a.getAttribute("href") ?? "" })),
+    );
+    expect(links.map((l) => l.label)).toEqual([
+      "Monitoring",
+      "Alerts and status pages",
+      "Pricing",
+      "FAQ",
+      "Documentation",
+      "API reference",
+      "Security overview",
+      "Sign in",
+      "Create an account",
+    ]);
+    for (const { label, href } of links) {
+      if (href.startsWith("#")) {
+        await expect(page.locator(href), label).toHaveCount(1);
+      } else if (href.startsWith("/")) {
+        expect((await page.request.get(href)).status(), label).toBe(200);
+      } else {
+        // The repository docs: the same URLs the header's Documentation and
+        // Resources links use, not a second set to keep in step.
+        expect(href, label).toMatch(/^https:\/\/github\.com\/Anurag11209\/uptimeflow\//);
+        await expect(
+          page.locator(`header a[href="${href}"]`),
+          `${label} is also in the header`,
+        ).not.toHaveCount(0);
+      }
+    }
+  });
+
+  test("nothing scrolls sideways from 320 px to desktop, in either theme", async ({ page }) => {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      for (const width of [320, 360, 390, 768, 1024, 1280, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto("/");
+        const { scrollWidth, clientWidth } = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: document.documentElement.clientWidth,
+        }));
+        expect(scrollWidth, `${colorScheme} at ${width}px`).toBeLessThanOrEqual(clientWidth);
+      }
+    }
   });
 });

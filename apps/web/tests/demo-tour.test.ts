@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEMO_ALERT,
   DEMO_CHART_MAX_MS,
   DEMO_HOURLY_MEDIAN_MS,
   DEMO_INCIDENT,
   DEMO_MONITORS,
   DEMO_OUTAGE_MINUTES,
+  DEMO_REGION_CHECKS,
   DEMO_STATUS_UPDATE,
   DEMO_TIMELINE,
   articleFor,
@@ -14,6 +16,7 @@ import {
   latencyStory,
   minuteOfDay,
 } from "../lib/demo-tour";
+import { ALL_REGIONS, REGION_LABELS } from "../lib/monitors";
 
 /**
  * The homepage tour tells one sample incident in three views. These tests pin
@@ -57,6 +60,33 @@ describe("the sample incident", () => {
     );
     expect(DEMO_HOURLY_MEDIAN_MS).toHaveLength(24);
     for (const ms of DEMO_HOURLY_MEDIAN_MS) expect(ms).toBeLessThanOrEqual(DEMO_CHART_MAX_MS);
+  });
+
+  it("reads the same in the alert below the tour", () => {
+    // Sent when the incident opened, worded as the product words an opened incident.
+    expect(DEMO_ALERT.at).toBe(DEMO_INCIDENT.detectedAt);
+    expect(DEMO_ALERT.title).toBe(`${DEMO_INCIDENT.monitor} is down`);
+    expect(DEMO_ALERT.label).toBe("Incident opened");
+    expect(DEMO_TIMELINE[0].detail).toMatch(/On-call engineer alerted/);
+  });
+});
+
+describe("the sample region checks", () => {
+  it("use the dashboard's own region names", () => {
+    for (const check of DEMO_REGION_CHECKS) {
+      expect(ALL_REGIONS).toContain(check.region);
+      expect(check.label).toBe(REGION_LABELS[check.region]);
+    }
+    expect(new Set(DEMO_REGION_CHECKS.map((c) => c.region)).size).toBe(DEMO_REGION_CHECKS.length);
+  });
+
+  it("show a healthy Public API, as the indicator beside them says", () => {
+    for (const check of DEMO_REGION_CHECKS) {
+      expect(check.statusCode).toBe(200);
+      expect(check.responseMs).toBeGreaterThan(0);
+      // Within the range the monitoring view charts for the same API.
+      expect(check.responseMs).toBeLessThanOrEqual(DEMO_CHART_MAX_MS);
+    }
   });
 });
 

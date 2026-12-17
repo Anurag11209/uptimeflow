@@ -1,5 +1,5 @@
 @import "tailwindcss";
-/* Homepage header and product tour (the approved prototype). */
+/* The homepage: header, product tour and the sections below (the approved prototype). */
 @import "./home.css";
 
 @theme {

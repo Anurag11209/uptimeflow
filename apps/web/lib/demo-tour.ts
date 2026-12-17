@@ -1,13 +1,17 @@
 /**
- * Sample data for the homepage's product tour (components/home/product-tour.tsx).
+ * Sample data for the homepage's product tour (components/home/product-tour.tsx)
+ * and the sections below it.
  *
  * One fictional incident, told three ways: the Monitoring view shows the day
  * it happened, the Incident timeline shows the team handling it, and the
- * Public status page shows what customers were told once it was over. Every
- * view derives its numbers from the same few facts below, so the story can't
- * drift (tests/demo-tour.test.ts checks it). All times are UTC on the sample
- * day. None of this is live data — the tour labels it "Sample workspace".
+ * Public status page shows what customers were told once it was over. The
+ * lower page retells it (the alert, then the recovery update) and shows the
+ * same Public API checked from three regions. Every view derives its numbers
+ * from the same few facts below, so the story can't drift
+ * (tests/demo-tour.test.ts checks it). All times are UTC on the sample day.
+ * None of this is live data — each place it appears labels it a sample.
  */
+import type { ProbeRegion } from "@/lib/monitors";
 
 export const DEMO_MONITORS = ["Website", "Public API", "Checkout"] as const;
 
@@ -80,6 +84,39 @@ export const DEMO_STATUS_UPDATE = {
   title: `Resolved · ${DEMO_INCIDENT.monitor}`,
   body: `API requests are succeeding again after ${articleFor(DEMO_OUTAGE_MINUTES)} ${DEMO_OUTAGE_MINUTES}-minute interruption.`,
 } as const;
+
+/**
+ * The alert the on-call engineer received when the incident opened, worded as
+ * the product words it: the incident title is "<monitor> is down"
+ * (packages/monitoring pipeline.ts), the label is the integration event's
+ * "Incident opened", and the detail is the HTTP probe's timeout error. An
+ * escalation policy pages on-call responders by email.
+ */
+export const DEMO_ALERT = {
+  at: DEMO_INCIDENT.detectedAt,
+  label: "Incident opened",
+  title: `${DEMO_INCIDENT.monitor} is down`,
+  detail: "Request timed out",
+  channel: "Email",
+  recipient: "the on-call engineer",
+} as const;
+
+/**
+ * The latest check of the Public API from three probe regions, after the
+ * recovery. `label` is the dashboard's own name for each region
+ * (REGION_LABELS in lib/monitors.ts; the tests hold them equal). Fixed sample
+ * values: not measurements, and not a list of the regions a deployment serves.
+ */
+export const DEMO_REGION_CHECKS = [
+  { region: "NA_EAST", label: "N. America (East)", responseMs: 98, statusCode: 200 },
+  { region: "EU_WEST", label: "Europe (West)", responseMs: 134, statusCode: 200 },
+  { region: "AP_SOUTHEAST", label: "Asia Pacific (SE)", responseMs: 211, statusCode: 200 },
+] as const satisfies readonly {
+  region: ProbeRegion;
+  label: string;
+  responseMs: number;
+  statusCode: number;
+}[];
 
 /** Availability across all monitors over the day, as shown: one monitor down for the outage. */
 export function availabilityPct(): string {

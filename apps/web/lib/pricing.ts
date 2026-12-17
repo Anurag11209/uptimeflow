@@ -92,10 +92,21 @@ export function formatPlanPrice(priceCents: number): string {
   return Number.isInteger(dollars) ? `$${dollars}` : `$${dollars.toFixed(2)}`;
 }
 
-/** (10, "monitor") → "10 monitors"; (1, "seat") → "1 seat"; (null, …) → "Unlimited monitors". */
-export function limitLabel(limit: number | null, noun: string): string {
-  if (limit === null) return `Unlimited ${noun}s`;
-  return `${limit} ${noun}${limit === 1 ? "" : "s"}`;
+export interface PlanLimit {
+  /** What is counted, as the card labels it. */
+  unit: "Monitors" | "Seats" | "Status pages";
+  /** "10", or "Unlimited" where the catalog has no limit. */
+  value: string;
+}
+
+/** The plan's three hard limits, each with its unit, in a fixed order across every card. */
+export function planLimits(plan: PublicPlan): PlanLimit[] {
+  const shown = (limit: number | null) => (limit === null ? "Unlimited" : String(limit));
+  return [
+    { unit: "Monitors", value: shown(plan.monitorLimit) },
+    { unit: "Seats", value: shown(plan.seatLimit) },
+    { unit: "Status pages", value: shown(plan.statusPageLimit) },
+  ];
 }
 
 export interface PlanFeature {
@@ -103,16 +114,15 @@ export interface PlanFeature {
   included: boolean;
 }
 
-/** The capability flags a buyer compares, in a fixed order across every card. */
-export function planFeatures(plan: PublicPlan): PlanFeature[] {
-  return [
-    { label: limitLabel(plan.monitorLimit, "monitor"), included: true },
-    { label: limitLabel(plan.seatLimit, "seat"), included: true },
-    { label: limitLabel(plan.statusPageLimit, "status page"), included: true },
-    { label: "Custom status-page domains", included: plan.customDomainsEnabled },
-    { label: "SMS alerts", included: plan.smsEnabled },
-    { label: "Voice-call alerts", included: plan.voiceEnabled },
-    { label: "Advanced analytics", included: plan.advancedAnalytics },
-    { label: "SSO", included: plan.ssoEnabled },
-  ];
+/**
+ * The capabilities a buyer compares, in a fixed order across every card.
+ *
+ * Only custom status-page domains are listed. The catalog's SMS, voice-call,
+ * SSO and advanced-analytics flags stay in PUBLIC_PLANS, matching the seed,
+ * but are deliberately left off the public homepage: the worker has no SMS or
+ * voice transport (UNDELIVERABLE_TYPES in lib/alert-channels.ts), and nothing
+ * yet reads the SSO or advanced-analytics flags.
+ */
+export function planCapabilities(plan: PublicPlan): PlanFeature[] {
+  return [{ label: "Custom status-page domains", included: plan.customDomainsEnabled }];
 }
