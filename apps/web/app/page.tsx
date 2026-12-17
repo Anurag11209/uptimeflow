@@ -1,16 +1,19 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import {
-  Activity,
-  ArrowRight,
-  BarChart3,
-  BellRing,
-  Globe2,
-  LayoutPanelTop,
-  ShieldCheck,
-  Zap,
-} from "lucide-react";
+import { BarChart3, BellRing, Globe2, LayoutPanelTop, ShieldCheck } from "lucide-react";
+import { LogoMark, Wordmark } from "@/components/brand/logo";
+import { DashboardDemo } from "@/components/home/dashboard-demo";
+import { SiteHeader } from "@/components/home/site-header";
 import { ButtonLink } from "@/components/ui/button-link";
 import { PulseLine } from "@/components/pulse-line";
+
+// The homepage carries the product name; the rest of the app still uses the
+// root layout's title template.
+export const metadata: Metadata = {
+  title: { absolute: "UptimeFlow · Uptime monitoring, incidents and status pages" },
+  description:
+    "Multi-region uptime monitoring, incident management, on-call escalation and status pages for teams that cannot afford to be down.",
+};
 
 const REGIONS = [
   { code: "iad", name: "N. Virginia", ping: "24ms" },
@@ -51,32 +54,11 @@ const FEATURES = [
 export default function LandingPage() {
   return (
     <div className="flex min-h-screen flex-col">
-      {/* Navigation Header */}
-      <header className="sticky top-0 z-30 border-b border-line-soft bg-ink/80 backdrop-blur">
-        <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-6">
-          <Link
-            href="/"
-            className="flex items-center gap-3 font-[family-name:var(--font-display)] text-base font-semibold"
-          >
-            <span className="grid size-8 place-items-center rounded-md border border-brand/50 bg-brand/10 font-[family-name:var(--font-mono)] text-xs text-brand">
-              BU
-            </span>
-            <span>Backend Uptime</span>
-          </Link>
-          <nav className="flex items-center gap-2.5">
-            <ButtonLink href="/sign-in" variant="ghost" size="sm">
-              Sign in
-            </ButtonLink>
-            <ButtonLink href="/sign-up" size="sm">
-              Get started <ArrowRight className="size-3.5" />
-            </ButtonLink>
-          </nav>
-        </div>
-      </header>
+      <SiteHeader />
 
       <main className="flex-1">
         {/* Hero Section */}
-        <section className="mx-auto w-full max-w-6xl px-6 py-20 lg:py-28">
+        <section className="mx-auto w-full max-w-6xl px-4 pb-14 pt-16 sm:px-6 sm:pt-20 lg:pb-20 lg:pt-28">
           <div className="max-w-3xl">
             <div className="inline-flex items-center gap-2 rounded-full border border-brand/30 bg-brand/10 px-3 py-1 text-xs font-medium text-brand">
               <span className="status-dot size-1.5 rounded-full bg-up" />
@@ -91,12 +73,12 @@ export default function LandingPage() {
               Real-time multi-region monitoring, automated incident triage, team on-call escalation policies, and white-labeled status pages for engineering teams that cannot afford downtime.
             </p>
 
-            <div className="mt-8 flex flex-wrap items-center gap-4">
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
               <ButtonLink href="/sign-up" size="lg" className="px-6">
                 Start monitoring free
               </ButtonLink>
-              <ButtonLink href="/sign-in" variant="secondary" size="lg">
-                View live demo
+              <ButtonLink href="#demo" variant="secondary" size="lg">
+                View dashboard demo
               </ButtonLink>
             </div>
           </div>
@@ -106,9 +88,43 @@ export default function LandingPage() {
           </div>
         </section>
 
+        {/* Dashboard demo (sample data) */}
+        <section
+          id="demo"
+          aria-labelledby="demo-heading"
+          className="mx-auto w-full max-w-6xl scroll-mt-20 px-4 pb-20 sm:px-6"
+        >
+          <div className="max-w-2xl">
+            <p className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-wider text-brand">
+              Dashboard demo
+            </p>
+            <h2
+              id="demo-heading"
+              className="mt-2 font-[family-name:var(--font-display)] text-2xl font-semibold tracking-tight text-text sm:text-3xl"
+            >
+              Every endpoint, incident and <span className="whitespace-nowrap">on-call</span>{" "}
+              hand-off on one screen
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-muted">
+              This is the overview your team opens first, filled with sample data for a fictional
+              company so you can see how it reads before you connect your own services.
+            </p>
+          </div>
+
+          <DashboardDemo className="mt-8" />
+
+          <p className="mt-4 text-center text-xs text-muted">
+            Sample data for illustration.{" "}
+            <Link href="/sign-up" className="text-brand hover:underline">
+              Create a free organization
+            </Link>{" "}
+            to monitor your own endpoints.
+          </p>
+        </section>
+
         {/* Live Probe Grid Preview */}
-        <section className="border-y border-line-soft bg-panel/60 py-12">
-          <div className="mx-auto w-full max-w-6xl px-6">
+        <section id="regions" className="scroll-mt-16 border-y border-line-soft bg-panel/60 py-12">
+          <div className="mx-auto w-full max-w-6xl px-4 sm:px-6">
             <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
               <div>
                 <p className="font-[family-name:var(--font-display)] text-lg font-semibold text-text">
@@ -147,7 +163,7 @@ export default function LandingPage() {
         </section>
 
         {/* Core Features */}
-        <section className="mx-auto w-full max-w-6xl px-6 py-20">
+        <section id="features" className="mx-auto w-full max-w-6xl scroll-mt-16 px-4 py-20 sm:px-6">
           <div className="max-w-xl">
             <h2 className="font-[family-name:var(--font-display)] text-2xl font-semibold tracking-tight text-text sm:text-3xl">
               Engineered for mission-critical reliability
@@ -181,7 +197,7 @@ export default function LandingPage() {
         </section>
 
         {/* CTA Card */}
-        <section className="mx-auto w-full max-w-6xl px-6 pb-20">
+        <section className="mx-auto w-full max-w-6xl px-4 pb-20 sm:px-6">
           <div className="rounded-xl border border-brand/40 bg-brand/5 p-8 sm:p-12 text-center flex flex-col items-center">
             <div className="grid size-12 place-items-center rounded-full border border-brand/40 bg-brand/10 text-brand mb-4">
               <ShieldCheck className="size-6" />
@@ -206,12 +222,10 @@ export default function LandingPage() {
 
       {/* Footer */}
       <footer className="border-t border-line-soft py-8">
-        <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-4 px-6 sm:flex-row text-xs text-muted">
-          <div className="flex items-center gap-2 font-[family-name:var(--font-display)] font-semibold text-text">
-            <span className="grid size-6 place-items-center rounded border border-brand/50 bg-brand/10 font-[family-name:var(--font-mono)] text-[10px] text-brand">
-              BU
-            </span>
-            Backend Uptime
+        <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-4 px-4 sm:flex-row sm:px-6 text-xs text-muted">
+          <div className="flex items-center gap-2">
+            <LogoMark className="size-6 rounded" />
+            <Wordmark className="text-sm" />
           </div>
           <div className="flex items-center gap-6">
             <Link href="/sign-in" className="hover:text-text">
@@ -221,7 +235,7 @@ export default function LandingPage() {
               Sign Up
             </Link>
           </div>
-          <p>© {new Date().getFullYear()} Backend Uptime. All rights reserved.</p>
+          <p>© {new Date().getFullYear()} UptimeFlow. All rights reserved.</p>
         </div>
       </footer>
     </div>
