@@ -19,6 +19,15 @@ function slugOf(req: Request): string {
 
 const subscribeSchema = z.object({ email: z.string().trim().toLowerCase().email().max(320) });
 const tokenSchema = z.object({ token: z.string().min(16).max(256) });
+/**
+ * Live status must never be served stale from an HTTP cache: a browser or CDN
+ * may keep a copy but has to revalidate it first. Revalidation is cheap — the
+ * weak ETag Express adds turns an unchanged read into a 304. Without an explicit
+ * header, a CDN placed in front of the API would apply its own default TTL
+ * (CloudFront's is 24 h) to an outage banner.
+ */
+const LIVE_CACHE_CONTROL = "no-cache";
+
 const historyQuerySchema = z.object({
   days: z.coerce.number().int().min(1).max(90).default(90),
 });
@@ -35,6 +44,7 @@ export function statusPagesRouter(deps: StatusPagesRouterDeps): Router {
   const limited = rateLimit(deps.rateLimiter ?? null);
 
   router.get("/status/:slug", async (req, res) => {
+    res.set("Cache-Control", LIVE_CACHE_CONTROL);
     const page = await deps.statusPages.getPublicPage(slugOf(req));
     if (!page) throw AppError.notFound("Status page not found.");
     res.json(page);
@@ -44,6 +54,7 @@ export function statusPagesRouter(deps: StatusPagesRouterDeps): Router {
     "/status/:slug/incidents",
     validate({ query: paginationQuerySchema }),
     async (req, res) => {
+      res.set("Cache-Control", LIVE_CACHE_CONTROL);
       const query = getValidated<StatusPageListQuery>(req, "query");
       const page = await deps.statusPages.listPublicIncidents(slugOf(req), query);
       if (!page) throw AppError.notFound("Status page not found.");
@@ -55,6 +66,7 @@ export function statusPagesRouter(deps: StatusPagesRouterDeps): Router {
     "/status/:slug/history",
     validate({ query: historyQuerySchema }),
     async (req, res) => {
+      res.set("Cache-Control", LIVE_CACHE_CONTROL);
       const { days } = getValidated<{ days: number }>(req, "query");
       const history = await deps.statusPages.getHistory(slugOf(req), days);
       if (!history) throw AppError.notFound("Status page not found.");

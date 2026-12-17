@@ -19,6 +19,8 @@ import {
   type StatusHistoryComponent,
 } from "@/lib/status";
 import { fetchStatusHistory, fetchStatusIncidents, fetchStatusPage } from "@/lib/status-api";
+import { liveVersion } from "@/lib/status-live";
+import { LiveRefresh } from "./live-refresh";
 import { SubscribeForm } from "./subscribe-form";
 import { UptimeDayBar } from "./uptime-day-bar";
 
@@ -112,6 +114,8 @@ export default async function StatusPage({ params }: PageProps) {
         <SubscribeSection slug={page.slug} />
       </div>
       <Footer page={page} tz={tz} />
+      {/* Keeps an open page current: re-renders when the status changes. */}
+      <LiveRefresh slug={page.slug} version={liveVersion(page, incidents)} />
     </main>
   );
 }
@@ -174,7 +178,11 @@ function Hero({ page, overallUptime }: { page: PublicStatusPage; overallUptime: 
         )}
       >
         <StatusDot status={page.overallStatus} pulse size="lg" />
-        <p className="mt-2 font-[family-name:var(--font-display)] text-xl font-semibold text-text sm:text-2xl">
+        {/* Announced when a live refresh changes it. */}
+        <p
+          className="mt-2 font-[family-name:var(--font-display)] text-xl font-semibold text-text sm:text-2xl"
+          aria-live="polite"
+        >
           {overallHeadline(page.overallStatus)}
         </p>
         {overallUptime !== null ? (

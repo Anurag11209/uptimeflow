@@ -59,6 +59,7 @@ import {
   type CustomDomainService,
 } from "./services/custom-domain.service.js";
 import { statusPagesRouter } from "./routes/status-pages.js";
+import { withPublicReadCache } from "./services/public-status-cache.js";
 import { statusPagesAuthedRouter } from "./routes/status-pages.authed.js";
 import {
   createStatusPageService,
@@ -202,6 +203,13 @@ export function createServer(deps: ServerDeps): Express {
       deps.services?.orgSettings ?? createOrgSettingsService({ prisma: deps.prisma, auditLogs }),
   };
 
+  // Public status reads go through a strict short-TTL cache (see
+  // public-status-cache.ts). The authed router shares the same wrapper so an
+  // operator's own write clears it at once. Off when the TTL is 0/unset.
+  const publicStatusPages = withPublicReadCache(services.statusPages, {
+    ttlMs: deps.env.STATUS_PAGE_CACHE_TTL_MS ?? 0,
+  });
+
   const app = express();
 
   app.disable("x-powered-by");
@@ -263,7 +271,7 @@ export function createServer(deps: ServerDeps): Express {
   app.use(domainResolutionRouter({ service: services.customDomains }));
   // Public status pages (/status/:slug …). Unauthenticated; the mutating
   // subscribe/verify/unsubscribe routes carry their own rate limiter.
-  app.use(statusPagesRouter({ statusPages: services.statusPages, rateLimiter: deps.rateLimiter }));
+  app.use(statusPagesRouter({ statusPages: publicStatusPages, rateLimiter: deps.rateLimiter }));
 
   // Versioned REST surface.
   const v1 = Router();
@@ -366,7 +374,7 @@ export function createServer(deps: ServerDeps): Express {
   v1.use(
     "/organizations/:organizationId/status-pages",
     authn,
-    statusPagesAuthedRouter({ prisma: deps.prisma, statusPages: services.statusPages }),
+    statusPagesAuthedRouter({ prisma: deps.prisma, statusPages: publicStatusPages }),
   );
   v1.use(
     "/organizations/:organizationId/maintenance-windows",
