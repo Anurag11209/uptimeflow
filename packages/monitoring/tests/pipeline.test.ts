@@ -253,3 +253,113 @@ describe("escalation and alert dispatch on open", () => {
     ]);
   });
 });
+
+describe("the state step, under the monitor's row lock", () => {
+  const committed = (health: string, consecutiveFailures = 0, consecutiveSuccesses = 0) => ({
+    health,
+    consecutiveFailures,
+    consecutiveSuccesses,
+  });
+  const anHourAgo = () => new Date(Date.now() - 3_600_000);
+
+  it("works from the state the lock reads, not from the snapshot the job loaded", async () => {
+    // The job loaded the monitor DOWN; a check that finished meanwhile already recovered it.
+    const { prisma, writes } = mockPrisma({ lockedMonitor: committed("UP", 0, 3) });
+    const { alerts, calls } = spyDispatcher();
+    const r = await processCheckResult(prisma, snap({ health: "DOWN", consecutiveFailures: 2 }), up, {
+      region: REGION,
+      alerts,
+    });
+    expect(r).toMatchObject({ previousHealth: "UP", newHealth: "UP", transition: null });
+    expect(writes.monitorUpdates[0]).toMatchObject({ health: "UP", consecutiveSuccesses: 4 });
+    expect(writes.incidentUpdates).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("sends no recovery notice when its resolve finds the incident already resolved", async () => {
+    // resolveCount 0: a person resolved it in the API between the read and the write.
+    const { prisma, writes } = mockPrisma({ openIncident: { id: "inc_1", startedAt: anHourAgo() }, resolveCount: 0 });
+    const { alerts, calls } = spyDispatcher();
+    const r = await processCheckResult(prisma, snap({ health: "DOWN" }), up, { region: REGION, alerts });
+    expect(r).toMatchObject({ newHealth: "UP", transition: null, recoveredIncidentId: null });
+    expect(writes.incidentEvents).toHaveLength(0);
+    expect(writes.audits).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("resolves an incident still open while the monitor is already up, and says its duration is late", async () => {
+    const { prisma, writes } = mockPrisma({
+      lockedMonitor: committed("UP", 0, 4),
+      openIncident: { id: "inc_1", startedAt: anHourAgo() },
+    });
+    const { alerts, calls } = spyDispatcher();
+    const r = await processCheckResult(prisma, snap({ health: "UP" }), up, { region: REGION, alerts });
+    expect(r).toMatchObject({ transition: "recovered", incidentId: "inc_1", recoveredIncidentId: "inc_1" });
+    expect(writes.incidentUpdates[0]).toMatchObject({
+      where: { id: "inc_1", fingerprint: "mon_1:down", status: { not: "RESOLVED" } },
+      data: { status: "RESOLVED", fingerprint: null },
+    });
+    expect(writes.incidentEvents[0]).toMatchObject({ type: "RESOLVED", message: expect.stringMatching(/already back up/) });
+    expect(calls).toEqual([{ incidentId: "inc_1", organizationId: "org_1", monitorId: "mon_1", kind: "resolved" }]);
+  });
+
+  it("resolves such an incident before the next outage opens its own", async () => {
+    const { prisma, writes } = mockPrisma({
+      lockedMonitor: committed("UP", 0, 4),
+      openIncident: { id: "inc_0", startedAt: anHourAgo() },
+    });
+    const { alerts, calls } = spyDispatcher();
+    const r = await processCheckResult(prisma, snap({ health: "UP" }), down, { region: REGION, alerts });
+    expect(r).toMatchObject({ transition: "down", incidentId: "inc_1", recoveredIncidentId: "inc_0" });
+    expect(writes.incidentCreates).toHaveLength(1);
+    expect(calls.map((c) => [c.kind, c.incidentId])).toEqual([
+      ["resolved", "inc_0"],
+      ["opened", "inc_1"],
+    ]);
+  });
+
+  it("keeps an outage that went on through a pause under its open incident", async () => {
+    // Resumed (PENDING) while still down: no second incident, no second page.
+    const { prisma, writes } = mockPrisma({
+      lockedMonitor: committed("PENDING"),
+      openIncident: { id: "inc_0", startedAt: anHourAgo() },
+    });
+    const { alerts, calls } = spyDispatcher();
+    const r = await processCheckResult(prisma, snap({ health: "PENDING" }), down, { region: REGION, alerts });
+    expect(r).toMatchObject({ newHealth: "DOWN", transition: null });
+    expect(writes.incidentCreates).toHaveLength(0);
+    expect(writes.incidentUpdates).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("records but does not apply a success observed before the open incident began", async () => {
+    const startedAt = new Date("2026-03-02T10:00:00Z");
+    const { prisma, writes } = mockPrisma({
+      lockedMonitor: committed("DOWN", 1, 0),
+      openIncident: { id: "inc_1", startedAt },
+    });
+    const { alerts, calls } = spyDispatcher();
+    const r = await processCheckResult(prisma, snap({ health: "UP" }), up, {
+      region: REGION,
+      alerts,
+      now: new Date(startedAt.getTime() - 1_000),
+    });
+    expect(r).toMatchObject({ superseded: true, transition: null, previousHealth: "DOWN", newHealth: "DOWN", state: "DOWN" });
+    expect(writes.checkResults).toHaveLength(1);
+    expect(writes.monitorUpdates).toHaveLength(0);
+    expect(writes.incidentUpdates).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("notifies nobody when the state step fails", async () => {
+    const { prisma } = mockPrisma({ openIncident: { id: "inc_1", startedAt: anHourAgo() } });
+    (prisma.incident as unknown as { updateMany: () => Promise<never> }).updateMany = async () => {
+      throw new Error("Connection terminated unexpectedly");
+    };
+    const { alerts, calls } = spyDispatcher();
+    await expect(
+      processCheckResult(prisma, snap({ health: "DOWN" }), up, { region: REGION, alerts }),
+    ).rejects.toThrow("Connection terminated unexpectedly");
+    expect(calls).toHaveLength(0);
+  });
+});

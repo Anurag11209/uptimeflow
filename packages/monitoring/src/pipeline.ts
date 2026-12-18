@@ -1,15 +1,24 @@
-import type { CheckStatus, MonitorHealth, PrismaClient, ProbeRegion } from "@backend-uptime/db";
+import type { CheckStatus, MonitorHealth, Prisma, PrismaClient, ProbeRegion } from "@backend-uptime/db";
 import type { AuditEvent } from "@backend-uptime/shared";
 import type { AlertDispatcher } from "./alerting/dispatcher.js";
 import type { IntegrationDispatcher } from "./integrations/dispatcher.js";
 import type { EscalationStarter } from "./escalation/engine.js";
 import { detectFlapping } from "./flapping.js";
 import { DEFAULT_REGION } from "./queues.js";
-import { transition, type MonitorState } from "./state-machine.js";
+import { toMonitorState, transition, type MonitorState } from "./state-machine.js";
 import type { AssertionDef, MonitorSnapshot, ProbeOutcome } from "./types.js";
 
 const isSuccessStatus = (s: CheckStatus): boolean => s === "UP" || s === "DEGRADED";
 const MAX_ERR = 500;
+
+/**
+ * Limits for a check's state-step transaction. Every check job in a worker
+ * shares one connection pool, and node-postgres queues a query for as long as
+ * the pool is busy. Prisma's default 2 s wait to start a transaction would
+ * instead fail checks under load that used to queue. The step itself is a
+ * handful of single-row statements.
+ */
+const STATE_STEP_TX = { maxWait: 10_000, timeout: 10_000 } as const;
 
 export interface PipelineLogger {
   info(payload: Record<string, unknown>, message: string): void;
@@ -40,7 +49,19 @@ export interface ProcessResult {
   inMaintenance: boolean;
   flapping: boolean;
   incidentId: string | null;
+  /**
+   * The incident this check resolved, if any. On a "recovered" transition it
+   * equals incidentId. On a "down" transition it is an earlier incident that
+   * was still open although its monitor had recovered, resolved before the
+   * new one opened.
+   */
+  recoveredIncidentId: string | null;
   alertsEnqueued: number;
+  /**
+   * True for a successful check observed before the monitor's open incident
+   * began. It is recorded but not applied: see processCheckResult.
+   */
+  superseded: boolean;
 }
 
 /** Prisma monitor row shape the engine maps into a snapshot. */
@@ -133,8 +154,11 @@ async function isInMaintenance(
   return window !== null;
 }
 
-async function writeAudit(prisma: PrismaClient, event: AuditEvent): Promise<void> {
-  await prisma.auditLog.create({
+/** The root client, or the client of the transaction a state step runs in. */
+type Db = Prisma.TransactionClient;
+
+async function writeAudit(db: Db, event: AuditEvent): Promise<void> {
+  await db.auditLog.create({
     data: {
       organizationId: event.organizationId ?? null,
       actorId: event.actorId ?? null,
@@ -148,54 +172,118 @@ async function writeAudit(prisma: PrismaClient, event: AuditEvent): Promise<void
 }
 
 async function addEvent(
-  prisma: PrismaClient,
+  db: Db,
   incidentId: string,
   type: string,
   message: string,
   now: Date,
   metadata?: Record<string, unknown>,
 ): Promise<void> {
-  await prisma.incidentEvent.create({
+  await db.incidentEvent.create({
     data: { incidentId, type: type as never, message, metadata: metadata as object | undefined, createdAt: now },
   });
 }
 
-async function openIncident(
-  prisma: PrismaClient,
-  monitor: MonitorSnapshot,
-  outcome: ProbeOutcome,
-  now: Date,
-): Promise<string | null> {
-  try {
-    const incident = await prisma.incident.create({
-      data: {
-        organizationId: monitor.organizationId,
-        monitorId: monitor.id,
-        status: "OPEN",
-        severity: "MAJOR",
-        title: `${monitor.name} is down`,
-        summary: outcome.errorMessage?.slice(0, MAX_ERR) ?? `${monitor.type} check failed`,
-        cause: outcome.errorType ?? null,
-        // Dedupe key: only one active "down" incident per monitor.
-        fingerprint: `${monitor.id}:down`,
-        startedAt: now,
-        createdAt: now,
-        events: {
-          create: {
-            type: "DETECTED",
-            message: outcome.errorMessage?.slice(0, MAX_ERR) ?? null,
-            metadata: { errorType: outcome.errorType ?? null, status: outcome.status },
-            createdAt: now,
-          },
+/**
+ * Dedupe key of the one automatic ("down") incident a monitor can have open,
+ * unique per monitor. Resolving an incident gives the key up, both here and in
+ * the API's manual resolve, so the next outage can open a fresh incident.
+ */
+const downFingerprint = (monitorId: string): string => `${monitorId}:down`;
+
+interface OpenIncident {
+  id: string;
+  startedAt: Date;
+}
+
+/**
+ * The monitor's automatic incident that is still open (OPEN or ACKNOWLEDGED),
+ * if any: the row holding its down fingerprint. An incident somebody resolved
+ * by hand has given the fingerprint up, so the pipeline never touches it again.
+ */
+async function findOpenIncident(db: Db, monitorId: string): Promise<OpenIncident | null> {
+  return db.incident.findFirst({
+    where: { monitorId, fingerprint: downFingerprint(monitorId), status: { not: "RESOLVED" } },
+    select: { id: true, startedAt: true },
+  });
+}
+
+interface MonitorStateRow {
+  health: MonitorHealth;
+  consecutiveFailures: number;
+  consecutiveSuccesses: number;
+}
+
+/**
+ * Lock the monitor's row until the transaction ends, and read its state as the
+ * checks before this one left it.
+ *
+ * Every writer of the row queues here: this job's own BullMQ retry, the next
+ * scheduled check, an overlapping one, another region's, a pause or resume.
+ * NO KEY UPDATE, as for billing events, so rows that merely reference the
+ * monitor (other checks' results) can still be inserted meanwhile.
+ */
+async function lockMonitorState(db: Db, monitor: MonitorSnapshot): Promise<MonitorStateRow> {
+  // A worker that vanishes mid-step without closing its connection (host
+  // lost, network cut) would leave the lock held until TCP keepalive gave up
+  // on it, which can take hours, and every check of the monitor would queue
+  // behind it. Postgres ends this transaction instead once it has sat idle
+  // for the step's time limit. A worker process that merely dies closes its
+  // connection, and Postgres rolls back at once.
+  await db.$executeRaw`SELECT set_config('idle_in_transaction_session_timeout', ${String(STATE_STEP_TX.timeout)}, true)`;
+  const rows = await db.$queryRaw<MonitorStateRow[]>`
+    SELECT "health", "consecutiveFailures", "consecutiveSuccesses"
+    FROM "monitors"
+    WHERE "id" = ${monitor.id}::uuid
+    FOR NO KEY UPDATE`;
+  // No row: the monitor was deleted outright, with its organization, after
+  // this check loaded it. Go on from the snapshot; the monitor update then
+  // fails the job, as it always has for a monitor that no longer exists.
+  return (
+    rows[0] ?? {
+      health: monitor.health,
+      consecutiveFailures: monitor.consecutiveFailures,
+      consecutiveSuccesses: monitor.consecutiveSuccesses,
+    }
+  );
+}
+
+/**
+ * Open the monitor's automatic incident. Runs under the monitor lock and only
+ * after findOpenIncident found none, so no other check can hold the
+ * fingerprint. A failure here therefore rolls the whole state step back, and
+ * the job's retry or the next check opens the incident instead.
+ *
+ * This used to swallow every error as "an incident is already open". That
+ * also swallowed transient failures, and the collision with an incident whose
+ * resolve had been lost: the outage got no incident and paged nobody.
+ */
+async function openIncident(db: Db, monitor: MonitorSnapshot, outcome: ProbeOutcome, now: Date): Promise<string> {
+  const incident = await db.incident.create({
+    data: {
+      organizationId: monitor.organizationId,
+      monitorId: monitor.id,
+      status: "OPEN",
+      severity: "MAJOR",
+      title: `${monitor.name} is down`,
+      summary: outcome.errorMessage?.slice(0, MAX_ERR) ?? `${monitor.type} check failed`,
+      cause: outcome.errorType ?? null,
+      // Dedupe key: only one active "down" incident per monitor.
+      fingerprint: downFingerprint(monitor.id),
+      startedAt: now,
+      createdAt: now,
+      events: {
+        create: {
+          type: "DETECTED",
+          message: outcome.errorMessage?.slice(0, MAX_ERR) ?? null,
+          metadata: { errorType: outcome.errorType ?? null, status: outcome.status },
+          createdAt: now,
         },
       },
-      select: { id: true },
-    });
-    return incident.id;
-  } catch {
-    // Unique (monitorId, fingerprint): an open incident already exists.
-    return null;
-  }
+    },
+    select: { id: true },
+  });
+  return incident.id;
 }
 
 /** Best-effort integration fan-out — a failure here must never fail a check. */
@@ -227,36 +315,46 @@ async function dispatchIntegration(
   }
 }
 
-async function findOpenIncidentId(prisma: PrismaClient, monitorId: string): Promise<string | null> {
-  const open = await prisma.incident.findFirst({
-    where: { monitorId, status: { not: "RESOLVED" } },
-    orderBy: { startedAt: "desc" },
-    select: { id: true },
-  });
-  return open?.id ?? null;
-}
-
-async function resolveIncident(prisma: PrismaClient, monitorId: string, now: Date): Promise<string | null> {
-  const open = await prisma.incident.findFirst({
-    where: { monitorId, status: { not: "RESOLVED" } },
-    orderBy: { startedAt: "desc" },
-    select: { id: true, startedAt: true },
-  });
-  if (!open) return null;
-
-  const durationSec = Math.max(0, Math.round((now.getTime() - open.startedAt.getTime()) / 1000));
-  await prisma.incident.update({
-    where: { id: open.id },
+/**
+ * Resolve the monitor's automatic incident. Conditional on it still being open
+ * and holding the fingerprint: a person can resolve it in the API, which does
+ * not take the monitor lock, and if they got there first their resolution
+ * stands. True only for the call that resolved it. That call alone sends the
+ * recovery notice, so there is one however many checks race here.
+ *
+ * `leftOpen` marks an incident found still open after its monitor was already
+ * back up: its resolve was lost, so the time recorded here is late and the
+ * timeline says so.
+ */
+async function resolveIncident(
+  db: Db,
+  monitorId: string,
+  incident: OpenIncident,
+  now: Date,
+  leftOpen: boolean,
+): Promise<boolean> {
+  const durationSec = Math.max(0, Math.round((now.getTime() - incident.startedAt.getTime()) / 1000));
+  const { count } = await db.incident.updateMany({
+    where: { id: incident.id, fingerprint: downFingerprint(monitorId), status: { not: "RESOLVED" } },
     data: {
       status: "RESOLVED",
       resolvedAt: now,
       durationSec,
       // Free the dedupe key so a future outage can open a fresh incident.
       fingerprint: null,
-      events: { create: { type: "RESOLVED", message: `Recovered after ${durationSec}s.`, createdAt: now } },
     },
   });
-  return open.id;
+  if (count === 0) return false;
+  await addEvent(
+    db,
+    incident.id,
+    "RESOLVED",
+    leftOpen
+      ? "Recovered. The monitor was already back up when this incident was found still open, so the recorded duration overstates the outage."
+      : `Recovered after ${durationSec}s.`,
+    now,
+  );
+  return true;
 }
 
 /**
@@ -268,6 +366,28 @@ async function resolveIncident(prisma: PrismaClient, monitorId: string, now: Dat
  *   4. opens/resolves the incident, appends timeline events, audits the change,
  *      and fans alerts out to the monitor's channels — deduplicating when the
  *      monitor is flapping (alert suppressed, incident still recorded).
+ *
+ * The database writes of steps 2–4 are one transaction. It takes a lock on the
+ * monitor's row and works from the state as committed, not from the snapshot
+ * the job loaded. That keeps a monitor's health and its incident in step:
+ *
+ *  - A failed incident write rolls the health change back with it. Recording
+ *    UP and then failing to resolve used to strand the incident: every later
+ *    check saw UP → UP and never resolved it, and the fingerprint it still
+ *    held stopped the next outage from opening an incident or paging anyone.
+ *    Now the job's retry, the next check, or a check after a worker restart
+ *    still finds the monitor down and resolves the incident.
+ *  - Checks of one monitor apply one at a time. A retry racing the next
+ *    scheduled check, overlapping checks, or another region can no longer all
+ *    resolve one incident, each sending its own recovery notice.
+ *
+ * Resolution is level-triggered: every check that leaves the monitor UP
+ * resolves its open automatic incident, not only the DOWN → UP edge. So an
+ * incident stranded before this transaction existed, or by a pause during an
+ * outage and a resume after it, is resolved by the next healthy check.
+ *
+ * Notifications go out after the commit, and only from the check whose
+ * transaction opened or resolved the incident.
  *
  * Maintenance windows with suppressAlerts force MAINTENANCE and skip incidents.
  * All writes carry the monitor's organizationId, preserving tenant isolation.
@@ -285,17 +405,8 @@ export async function processCheckResult(
 
   const inMaintenance = await isInMaintenance(prisma, monitor, now);
 
-  const decision = transition({
-    current: monitor.health,
-    success,
-    priorConsecutiveFailures: monitor.consecutiveFailures,
-    priorConsecutiveSuccesses: monitor.consecutiveSuccesses,
-    failureThreshold: monitor.failureThreshold,
-    successThreshold: monitor.successThreshold,
-    inMaintenance,
-  });
-
-  // 1. raw result (firehose, append-only)
+  // 1. raw result (firehose, append-only). An observation, so it stays even
+  //    when the state step below fails and is retried.
   await prisma.checkResult.create({
     data: {
       organizationId: monitor.organizationId,
@@ -310,142 +421,235 @@ export async function processCheckResult(
     },
   });
 
-  // 2. denormalized monitor state. Heartbeat freshness evals must NOT bump
-  //    lastCheckedAt (that is the last *ping* time); pings pass isHeartbeatPing.
-  const touchLastChecked = monitor.type !== "HEARTBEAT" || opts.isHeartbeatPing === true;
-  await prisma.monitor.update({
-    where: { id: monitor.id },
-    data: {
-      health: decision.state,
-      consecutiveFailures: decision.consecutiveFailures,
-      consecutiveSuccesses: decision.consecutiveSuccesses,
-      lastStatusCode: outcome.statusCode ?? null,
-      lastResponseMs: outcome.responseMs ?? null,
-      lastError: failure ? (outcome.errorMessage?.slice(0, MAX_ERR) ?? null) : null,
-      ...(touchLastChecked ? { lastCheckedAt: now } : {}),
-    },
-  });
+  // 2–4. the state step: one transaction, under the monitor's row lock.
+  const step = await prisma.$transaction(async (tx) => {
+    const current = await lockMonitorState(tx, monitor);
+    const open = await findOpenIncident(tx, monitor.id);
 
-  // 3. incident lifecycle + timeline + audit + alerts
-  let incidentId: string | null = null;
-  let pipelineTransition: "down" | "recovered" | null = null;
-  let flapping = false;
-  let alertsEnqueued = 0;
+    // A success observed before the open incident began says nothing about
+    // that incident. It comes from a check that was already under way when
+    // the outage was detected (another region, an overlapping or delayed job)
+    // and only reached this lock afterwards; applying it would resolve the
+    // newer outage on evidence from before it. It stays recorded above, and
+    // the next check decides.
+    if (success && open && open.startedAt.getTime() > now.getTime()) {
+      return { superseded: true as const, current };
+    }
 
-  if (decision.incident === "open") {
-    flapping = await detectFlapping(prisma, monitor.id, now);
-    incidentId = await openIncident(prisma, monitor, outcome, now);
-    if (incidentId) {
-      pipelineTransition = "down";
-      if (flapping) {
-        // Alert deduplication: record the incident but suppress the notification.
-        await addEvent(prisma, incidentId, "STATUS_CHANGED", "Flapping detected — alert suppressed.", now, {
-          flapping: true,
-        });
-        await writeAudit(prisma, {
+    const decision = transition({
+      current: current.health,
+      success,
+      priorConsecutiveFailures: current.consecutiveFailures,
+      priorConsecutiveSuccesses: current.consecutiveSuccesses,
+      failureThreshold: monitor.failureThreshold,
+      successThreshold: monitor.successThreshold,
+      inMaintenance,
+    });
+
+    // 2. denormalized monitor state. Heartbeat freshness evals must NOT bump
+    //    lastCheckedAt (that is the last *ping* time); pings pass isHeartbeatPing.
+    const touchLastChecked = monitor.type !== "HEARTBEAT" || opts.isHeartbeatPing === true;
+    await tx.monitor.update({
+      where: { id: monitor.id },
+      data: {
+        health: decision.state,
+        consecutiveFailures: decision.consecutiveFailures,
+        consecutiveSuccesses: decision.consecutiveSuccesses,
+        lastStatusCode: outcome.statusCode ?? null,
+        lastResponseMs: outcome.responseMs ?? null,
+        lastError: failure ? (outcome.errorMessage?.slice(0, MAX_ERR) ?? null) : null,
+        ...(touchLastChecked ? { lastCheckedAt: now } : {}),
+      },
+    });
+
+    // 3. incident lifecycle + timeline + audit. Alerts wait for the commit.
+    let recoveredIncidentId: string | null = null;
+    let openedIncidentId: string | null = null;
+    let relapsedIncidentId: string | null = null;
+    let flapping = false;
+    let stillOpen = open;
+
+    // An incident still open while the monitor already stood confirmed UP
+    // lost its resolve: the outage it describes is over.
+    const leftOpen = open !== null && (current.health === "UP" || current.health === "DEGRADED");
+
+    if (open && (decision.state === "UP" || (leftOpen && decision.incident === "open"))) {
+      if (await resolveIncident(tx, monitor.id, open, now, leftOpen)) {
+        recoveredIncidentId = open.id;
+        await writeAudit(tx, {
           organizationId: monitor.organizationId,
           actorType: "system",
-          action: "monitor.flapping",
-          resourceType: "monitor",
-          resourceId: monitor.id,
-          metadata: { incidentId, region: opts.region },
-        });
-        opts.logger?.warn({ monitorId: monitor.id, incidentId }, "monitor flapping — alert suppressed");
-      } else {
-        await writeAudit(prisma, {
-          organizationId: monitor.organizationId,
-          actorType: "system",
-          action: "incident.opened",
+          action: "incident.resolved",
           resourceType: "incident",
-          resourceId: incidentId,
-          metadata: { monitorId: monitor.id, region: opts.region, errorType: outcome.errorType ?? null },
+          resourceId: open.id,
+          metadata: { monitorId: monitor.id, region: opts.region },
         });
-        // The monitor's bound channels are always paged immediately; an
-        // escalation policy adds the timed human follow-up on top rather than
-        // replacing it.
-        //
-        // This used to be either/or, which meant a monitor WITH a policy sent
-        // nothing on the way down — while the resolve branch below has always
-        // dispatched unconditionally. The result was a recovery notice for an
-        // outage nobody was ever told about. Open now mirrors resolve.
-        const opened = await opts.alerts?.dispatch({
-          incidentId,
-          organizationId: monitor.organizationId,
-          monitorId: monitor.id,
-          kind: "opened",
-        });
-        alertsEnqueued = opened?.enqueued ?? 0;
-        if (monitor.escalationPolicyId && opts.escalation) {
-          await opts.escalation.start({
-            incidentId,
+      }
+      // Resolved here, or by a person just before: no longer open either way.
+      stillOpen = null;
+    }
+
+    if (decision.incident === "open") {
+      // If an incident is still open (an outage that began before a
+      // maintenance window or a pause), the outage goes on under it, as it
+      // always has: no second incident, no second page.
+      if (!stillOpen) {
+        flapping = await detectFlapping(tx, monitor.id, now);
+        openedIncidentId = await openIncident(tx, monitor, outcome, now);
+        if (flapping) {
+          // Alert deduplication: record the incident but suppress the notification.
+          await addEvent(tx, openedIncidentId, "STATUS_CHANGED", "Flapping detected — alert suppressed.", now, {
+            flapping: true,
+          });
+          await writeAudit(tx, {
             organizationId: monitor.organizationId,
-            monitorId: monitor.id,
-            policyId: monitor.escalationPolicyId,
+            actorType: "system",
+            action: "monitor.flapping",
+            resourceType: "monitor",
+            resourceId: monitor.id,
+            metadata: { incidentId: openedIncidentId, region: opts.region },
+          });
+        } else {
+          await writeAudit(tx, {
+            organizationId: monitor.organizationId,
+            actorType: "system",
+            action: "incident.opened",
+            resourceType: "incident",
+            resourceId: openedIncidentId,
+            metadata: { monitorId: monitor.id, region: opts.region, errorType: outcome.errorType ?? null },
           });
         }
-        // Integrations fan out on their own org-wide subscriptions, independent
-        // of escalation and channel routing — EXCEPT where both routes reach the
-        // same integration, which used to deliver one outage twice. The claims
-        // from the dispatch above are what make that one delivery.
-        // Best-effort: never fail a check.
-        await dispatchIntegration(opts, {
-          incidentId,
-          organizationId: monitor.organizationId,
-          monitorId: monitor.id,
-          monitorName: monitor.name,
-          kind: "opened",
-          claimedIntegrations: opened?.claims,
-        });
-        opts.logger?.warn({ monitorId: monitor.id, incidentId, alertsEnqueued }, "monitor down");
       }
+    } else if (decision.changed && decision.state === "DOWN" && stillOpen) {
+      // RECOVERING → DOWN: the open incident persists; note the relapse.
+      relapsedIncidentId = stillOpen.id;
+      await addEvent(tx, stillOpen.id, "STATUS_CHANGED", "Still failing during recovery.", now);
     }
-  } else if (decision.incident === "resolve") {
-    incidentId = await resolveIncident(prisma, monitor.id, now);
-    if (incidentId) {
-      pipelineTransition = "recovered";
-      await writeAudit(prisma, {
-        organizationId: monitor.organizationId,
-        actorType: "system",
-        action: "incident.resolved",
-        resourceType: "incident",
-        resourceId: incidentId,
-        metadata: { monitorId: monitor.id, region: opts.region },
-      });
-      const resolved = await opts.alerts?.dispatch({
-        incidentId,
+
+    return {
+      superseded: false as const,
+      current,
+      decision,
+      leftOpen,
+      recoveredIncidentId,
+      openedIncidentId,
+      relapsedIncidentId,
+      flapping,
+    };
+  }, STATE_STEP_TX);
+
+  if (step.superseded) {
+    opts.logger?.info(
+      { monitorId: monitor.id, region: opts.region, status },
+      "check observed before the open incident began — recorded, not applied",
+    );
+    const health = step.current.health;
+    return {
+      checkStatus: status,
+      previousHealth: health,
+      newHealth: health,
+      state: toMonitorState(health),
+      transition: null,
+      inMaintenance,
+      flapping: false,
+      incidentId: null,
+      recoveredIncidentId: null,
+      alertsEnqueued: 0,
+      superseded: true,
+    };
+  }
+
+  // 5. notifications, now that the change is committed.
+  const { decision, recoveredIncidentId, openedIncidentId, flapping } = step;
+  let alertsEnqueued = 0;
+
+  if (recoveredIncidentId) {
+    if (step.leftOpen) {
+      opts.logger?.warn(
+        { monitorId: monitor.id, incidentId: recoveredIncidentId },
+        "resolved an incident that was still open after its monitor recovered",
+      );
+    }
+    const resolved = await opts.alerts?.dispatch({
+      incidentId: recoveredIncidentId,
+      organizationId: monitor.organizationId,
+      monitorId: monitor.id,
+      kind: "resolved",
+    });
+    alertsEnqueued += resolved?.enqueued ?? 0;
+    await dispatchIntegration(opts, {
+      incidentId: recoveredIncidentId,
+      organizationId: monitor.organizationId,
+      monitorId: monitor.id,
+      monitorName: monitor.name,
+      kind: "resolved",
+      claimedIntegrations: resolved?.claims,
+    });
+    opts.logger?.info(
+      { monitorId: monitor.id, incidentId: recoveredIncidentId, alertsEnqueued: resolved?.enqueued ?? 0 },
+      "monitor recovered",
+    );
+  }
+
+  if (openedIncidentId) {
+    if (flapping) {
+      opts.logger?.warn({ monitorId: monitor.id, incidentId: openedIncidentId }, "monitor flapping — alert suppressed");
+    } else {
+      // The monitor's bound channels are always paged immediately; an
+      // escalation policy adds the timed human follow-up on top rather than
+      // replacing it.
+      //
+      // This used to be either/or, which meant a monitor WITH a policy sent
+      // nothing on the way down — while the resolve branch above has always
+      // dispatched unconditionally. The result was a recovery notice for an
+      // outage nobody was ever told about. Open now mirrors resolve.
+      const opened = await opts.alerts?.dispatch({
+        incidentId: openedIncidentId,
         organizationId: monitor.organizationId,
         monitorId: monitor.id,
-        kind: "resolved",
+        kind: "opened",
       });
-      alertsEnqueued = resolved?.enqueued ?? 0;
+      alertsEnqueued += opened?.enqueued ?? 0;
+      if (monitor.escalationPolicyId && opts.escalation) {
+        await opts.escalation.start({
+          incidentId: openedIncidentId,
+          organizationId: monitor.organizationId,
+          monitorId: monitor.id,
+          policyId: monitor.escalationPolicyId,
+        });
+      }
+      // Integrations fan out on their own org-wide subscriptions, independent
+      // of escalation and channel routing — EXCEPT where both routes reach the
+      // same integration, which used to deliver one outage twice. The claims
+      // from the dispatch above are what make that one delivery.
+      // Best-effort: never fail a check.
       await dispatchIntegration(opts, {
-        incidentId,
+        incidentId: openedIncidentId,
         organizationId: monitor.organizationId,
         monitorId: monitor.id,
         monitorName: monitor.name,
-        kind: "resolved",
-        claimedIntegrations: resolved?.claims,
+        kind: "opened",
+        claimedIntegrations: opened?.claims,
       });
-      opts.logger?.info({ monitorId: monitor.id, incidentId, alertsEnqueued }, "monitor recovered");
-    }
-  } else if (decision.changed && decision.state === "DOWN") {
-    // RECOVERING → DOWN: the open incident persists; note the relapse.
-    incidentId = await findOpenIncidentId(prisma, monitor.id);
-    if (incidentId) {
-      await addEvent(prisma, incidentId, "STATUS_CHANGED", "Still failing during recovery.", now);
+      opts.logger?.warn(
+        { monitorId: monitor.id, incidentId: openedIncidentId, alertsEnqueued: opened?.enqueued ?? 0 },
+        "monitor down",
+      );
     }
   }
 
   return {
     checkStatus: status,
-    previousHealth: monitor.health,
+    previousHealth: step.current.health,
     newHealth: decision.state,
     state: decision.state,
-    transition: pipelineTransition,
+    transition: openedIncidentId ? "down" : recoveredIncidentId ? "recovered" : null,
     inMaintenance,
     flapping,
-    incidentId,
+    incidentId: openedIncidentId ?? recoveredIncidentId ?? step.relapsedIncidentId,
+    recoveredIncidentId,
     alertsEnqueued,
+    superseded: false,
   };
 }
 

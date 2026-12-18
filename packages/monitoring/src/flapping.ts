@@ -13,7 +13,8 @@ export const FLAP_THRESHOLD = 3;
  * the incident is still recorded, but a fresh notification is suppressed.
  */
 export async function detectFlapping(
-  prisma: PrismaClient,
+  // Just the delegate it reads, so a transaction client works as well as the root client.
+  prisma: Pick<PrismaClient, "incident">,
   monitorId: string,
   now: Date,
   windowMs: number = FLAP_WINDOW_MS,
