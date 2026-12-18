@@ -56,6 +56,7 @@ const createSchema = z.object({
   visibility: visibilitySchema.optional(),
   isPublic: z.boolean().optional(),
   branding: brandingSchema.nullish(),
+  autoIncidentNotices: z.boolean().optional(),
   components: z.array(componentSchema).max(100).optional(),
 });
 
@@ -68,6 +69,7 @@ const updateSchema = z
     visibility: visibilitySchema,
     isPublic: z.boolean(),
     branding: brandingSchema.nullish(),
+    autoIncidentNotices: z.boolean(),
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, "At least one field is required.");

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { processCheckResult, recordHeartbeat } from "../src/pipeline.js";
 import type { ProbeOutcome } from "../src/index.js";
-import { mockPrisma, snap, spyDispatcher } from "./fixtures.js";
+import { mockPrisma, snap, spyDispatcher, spyStatusNotices } from "./fixtures.js";
 
 const down: ProbeOutcome = { status: "DOWN", responseMs: 0, errorType: "connect", errorMessage: "refused", validations: [], attempts: 1 };
 const up: ProbeOutcome = { status: "UP", statusCode: 200, responseMs: 80, validations: [], attempts: 1 };
@@ -361,5 +361,288 @@ describe("the state step, under the monitor's row lock", () => {
       processCheckResult(prisma, snap({ health: "DOWN" }), up, { region: REGION, alerts }),
     ).rejects.toThrow("Connection terminated unexpectedly");
     expect(calls).toHaveLength(0);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Automatic public notices (opt-in per status page; the publisher decides
+// which pages). The pipeline's job: call it on the right transitions, never
+// for flapping, again on every check that finds the outage still going (the
+// opening check's publish is best-effort), and never let it fail a check.
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("automatic status notices", () => {
+  const heartbeatRow = (over: Record<string, unknown> = {}) => ({
+    ...snap({ type: "HEARTBEAT", url: null, health: "DOWN", consecutiveFailures: 3 }),
+    ...over,
+  });
+
+  it("publishes when an incident opens — after the responders are alerted", async () => {
+    const order: string[] = [];
+    const { prisma } = mockPrisma();
+    const { alerts, calls: alertCalls } = spyDispatcher();
+    const spyAlerts = { ...alerts, dispatch: async (ctx: Parameters<typeof alerts.dispatch>[0]) => {
+      order.push("alert");
+      return alerts.dispatch(ctx);
+    } };
+    const { statusNotices, calls } = spyStatusNotices({ order });
+    const r = await processCheckResult(prisma, snap({ health: "UP" }), down, {
+      region: REGION,
+      alerts: spyAlerts,
+      statusNotices,
+    });
+    expect(r.transition).toBe("down");
+    expect(alertCalls).toHaveLength(1);
+    expect(calls).toEqual([{ kind: "opened", incidentId: "inc_1" }]);
+    expect(order).toEqual(["alert", "notice:opened"]);
+  });
+
+  it("resolves when the incident resolves", async () => {
+    const { prisma } = mockPrisma({ openIncident: { id: "inc_1", startedAt: new Date(Date.now() - 60_000) } });
+    const { statusNotices, calls } = spyStatusNotices();
+    const r = await processCheckResult(prisma, snap({ health: "DOWN" }), up, { region: REGION, statusNotices });
+    expect(r.transition).toBe("recovered");
+    expect(calls).toEqual([{ kind: "resolved", incidentId: "inc_1" }]);
+  });
+
+  it("publishes nothing for a flapping monitor (the incident is still recorded)", async () => {
+    const { prisma, writes } = mockPrisma({ incidentCount: 5 });
+    const { statusNotices, calls } = spyStatusNotices();
+    const r = await processCheckResult(prisma, snap({ health: "UP" }), down, { region: REGION, statusNotices });
+    expect(r.flapping).toBe(true);
+    expect(writes.incidentCreates).toHaveLength(1);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("publishes nothing during maintenance (no incident opens)", async () => {
+    const { prisma } = mockPrisma({ maintenance: true });
+    const { statusNotices, calls } = spyStatusNotices();
+    await processCheckResult(prisma, snap({ health: "UP" }), down, { region: REGION, statusNotices });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("fails the check, publishing nothing, when opening the incident collides", async () => {
+    // Under the lock no other check can hold the fingerprint, so a collision is
+    // a real error: the job retries rather than going on with no incident.
+    const { prisma } = mockPrisma({ incidentCreateConflict: true });
+    const { alerts, calls: alertCalls } = spyDispatcher();
+    const { statusNotices, calls } = spyStatusNotices();
+    await expect(
+      processCheckResult(prisma, snap({ health: "UP" }), down, { region: REGION, alerts, statusNotices }),
+    ).rejects.toMatchObject({ code: "P2002" });
+    expect(alertCalls).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("never fails the check when publishing fails", async () => {
+    const { prisma, writes } = mockPrisma();
+    const { statusNotices, calls } = spyStatusNotices({ fail: true });
+    const r = await processCheckResult(prisma, snap({ health: "UP" }), down, { region: REGION, statusNotices });
+    expect(r.transition).toBe("down");
+    expect(writes.incidentCreates).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  // An earlier check opened the incident and saved the monitor down: what
+  // every later check of the outage, and a retry of the opening job, loads.
+  const existing = () => ({ id: "inc_existing", startedAt: new Date(Date.now() - 5_000) });
+  // The monitor's own organization goes with it: the publisher looks there for
+  // an opted-in page that lacks the open incident's notice.
+  const STILL_DOWN = { kind: "still-down", monitorId: "mon_1", organizationId: "org_1" } as const;
+
+  it("asks the publisher about a monitor found still down, without re-alerting", async () => {
+    const { prisma, writes } = mockPrisma({ openIncident: existing() });
+    const { alerts, calls: alertCalls } = spyDispatcher();
+    const { statusNotices, calls } = spyStatusNotices();
+    const r = await processCheckResult(prisma, snap({ health: "DOWN", consecutiveFailures: 1 }), down, {
+      region: REGION,
+      alerts,
+      statusNotices,
+    });
+    expect(r).toMatchObject({ transition: null, newHealth: "DOWN", incidentId: null });
+    expect(writes.incidentCreates).toHaveLength(0);
+    expect(alertCalls).toHaveLength(0);
+    // The publisher is idempotent; asking on a later check is how a notice the
+    // opening check failed to write gets written.
+    expect(calls).toEqual([STILL_DOWN]);
+  });
+
+  it("asks on every check while the outage goes on, never alerting again", async () => {
+    const { prisma } = mockPrisma({ openIncident: existing() });
+    const { alerts, calls: alertCalls } = spyDispatcher();
+    const { statusNotices, calls } = spyStatusNotices();
+    for (let i = 0; i < 3; i++) {
+      await processCheckResult(prisma, snap({ health: "DOWN", consecutiveFailures: 4 + i }), down, {
+        region: REGION,
+        alerts,
+        statusNotices,
+      });
+    }
+    expect(calls).toEqual(Array(3).fill(STILL_DOWN));
+    expect(alertCalls).toHaveLength(0);
+  });
+
+  it("asks after a relapse, alongside the relapse event", async () => {
+    const { prisma, writes } = mockPrisma({ openIncident: existing() });
+    const { alerts, calls: alertCalls } = spyDispatcher();
+    const { statusNotices, calls } = spyStatusNotices();
+    const r = await processCheckResult(prisma, snap({ health: "RECOVERING" }), down, { region: REGION, alerts, statusNotices });
+    expect(r).toMatchObject({ newHealth: "DOWN", transition: null, incidentId: "inc_existing" });
+    expect(writes.incidentEvents.some((e) => e.type === "STATUS_CHANGED")).toBe(true);
+    expect(alertCalls).toHaveLength(0);
+    expect(calls).toEqual([STILL_DOWN]);
+  });
+
+  it("never fails the check when asking fails", async () => {
+    const { prisma, writes } = mockPrisma({ openIncident: existing() });
+    const { statusNotices, calls } = spyStatusNotices({ fail: true });
+    const warnings: string[] = [];
+    const logger = { info: () => undefined, warn: (_: unknown, message: string) => void warnings.push(message) };
+    const r = await processCheckResult(prisma, snap({ health: "DOWN", consecutiveFailures: 1 }), down, {
+      region: REGION,
+      statusNotices,
+      logger,
+    });
+    expect(r).toMatchObject({ transition: null, newHealth: "DOWN" });
+    expect(writes.monitorUpdates).toHaveLength(1);
+    expect(calls).toEqual([STILL_DOWN]);
+    expect(warnings).toEqual(["status notice publish failed"]);
+  });
+
+  it("asks nothing while the monitor recovers or is under maintenance", async () => {
+    const { statusNotices, calls } = spyStatusNotices();
+    const recovering = mockPrisma({ openIncident: existing() });
+    const r = await processCheckResult(recovering.prisma, snap({ health: "DOWN", successThreshold: 2 }), up, {
+      region: REGION,
+      statusNotices,
+    });
+    expect(r.newHealth).toBe("RECOVERING");
+
+    const maintenance = mockPrisma({ maintenance: true, openIncident: existing() });
+    const m = await processCheckResult(maintenance.prisma, snap({ health: "DOWN" }), down, { region: REGION, statusNotices });
+    expect(m.newHealth).toBe("MAINTENANCE");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("adds no incident lookup of its own for a still-down check: the publisher's one read decides", async () => {
+    // Under the monitor's row lock the state step reads the open incident on
+    // every check. Asking the publisher adds no lookup of the pipeline's own,
+    // and that read already says whether there is an open incident to ask about.
+    const lookupsBy = async (options: { openIncident: ReturnType<typeof existing> | null; publisher: boolean }) => {
+      const { prisma } = mockPrisma({ openIncident: options.openIncident });
+      const incident = (prisma as unknown as { incident: { findFirst: (...args: unknown[]) => Promise<unknown> } }).incident;
+      const findFirst = incident.findFirst;
+      let lookups = 0;
+      incident.findFirst = async (...args: unknown[]) => {
+        lookups++;
+        return findFirst(...args);
+      };
+      const { statusNotices, calls } = spyStatusNotices();
+      const r = await processCheckResult(prisma, snap({ health: "DOWN", consecutiveFailures: 1 }), down, {
+        region: REGION,
+        ...(options.publisher ? { statusNotices } : {}),
+      });
+      expect(r.newHealth).toBe("DOWN");
+      return { lookups, calls };
+    };
+    const asked = await lookupsBy({ openIncident: existing(), publisher: true });
+    const unpublished = await lookupsBy({ openIncident: existing(), publisher: false });
+    expect(asked.calls).toEqual([STILL_DOWN]);
+    expect(unpublished.calls).toEqual([]);
+    expect(asked.lookups).toBe(unpublished.lookups);
+    // No incident open under the lock: nothing to ask about, and no read spent.
+    const noneOpen = await lookupsBy({ openIncident: null, publisher: true });
+    expect(noneOpen.calls).toEqual([]);
+    expect(noneOpen.lookups).toBe(unpublished.lookups);
+  });
+
+  // Under the monitor's row lock the state step works from committed state,
+  // which can be ahead of the snapshot the job loaded.
+  // What the lock reads once an earlier check (another region, an overlapping
+  // job, or this job's own first attempt) committed the outage.
+  const alreadyDown = { health: "DOWN", consecutiveFailures: 1, consecutiveSuccesses: 0 };
+
+  it("asks again for the opening notice when the monitor is already down under its incident, without re-alerting", async () => {
+    // The job loaded the monitor UP; another check opened the incident meanwhile.
+    const { prisma, writes } = mockPrisma({ lockedMonitor: alreadyDown, openIncident: existing() });
+    const { alerts, calls: alertCalls } = spyDispatcher();
+    const { statusNotices, calls } = spyStatusNotices();
+    const warnings: string[] = [];
+    const logger = { info: () => undefined, warn: (_: unknown, message: string) => void warnings.push(message) };
+    const r = await processCheckResult(prisma, snap({ health: "UP" }), down, {
+      region: REGION,
+      alerts,
+      statusNotices,
+      logger,
+    });
+    expect(r).toMatchObject({ transition: null, newHealth: "DOWN", incidentId: null });
+    expect(writes.incidentCreates).toHaveLength(0);
+    expect(alertCalls).toHaveLength(0);
+    // The publisher is idempotent; asking on a later check is how a notice the
+    // opening check failed to write gets written. The publisher, not the
+    // pipeline, logs a notice written that way.
+    expect(calls).toEqual([STILL_DOWN]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("asks again for an outage that went on through a pause, under its open incident", async () => {
+    const { prisma, writes } = mockPrisma({
+      lockedMonitor: { health: "PENDING", consecutiveFailures: 0, consecutiveSuccesses: 0 },
+      openIncident: { id: "inc_0", startedAt: new Date(Date.now() - 3_600_000) },
+    });
+    const { alerts, calls: alertCalls } = spyDispatcher();
+    const { statusNotices, calls } = spyStatusNotices();
+    const r = await processCheckResult(prisma, snap({ health: "PENDING" }), down, { region: REGION, alerts, statusNotices });
+    expect(r).toMatchObject({ newHealth: "DOWN", transition: null });
+    expect(writes.incidentCreates).toHaveLength(0);
+    expect(alertCalls).toHaveLength(0);
+    expect(calls).toEqual([STILL_DOWN]);
+  });
+
+  it("resolves the notice of an incident left open before publishing the next outage's", async () => {
+    const order: string[] = [];
+    const { prisma } = mockPrisma({
+      lockedMonitor: { health: "UP", consecutiveFailures: 0, consecutiveSuccesses: 4 },
+      openIncident: { id: "inc_0", startedAt: new Date(Date.now() - 3_600_000) },
+    });
+    const { statusNotices, calls } = spyStatusNotices({ order });
+    const r = await processCheckResult(prisma, snap({ health: "UP" }), down, { region: REGION, statusNotices });
+    expect(r).toMatchObject({ transition: "down", incidentId: "inc_1", recoveredIncidentId: "inc_0" });
+    expect(calls).toEqual([
+      { kind: "resolved", incidentId: "inc_0" },
+      { kind: "opened", incidentId: "inc_1" },
+    ]);
+  });
+
+  it("publishes nothing when the state step fails, or for a success from before the incident began", async () => {
+    const failing = mockPrisma({ openIncident: existing() });
+    (failing.prisma.incident as unknown as { updateMany: () => Promise<never> }).updateMany = async () => {
+      throw new Error("Connection terminated unexpectedly");
+    };
+    const { statusNotices, calls } = spyStatusNotices();
+    await expect(
+      processCheckResult(failing.prisma, snap({ health: "DOWN" }), up, { region: REGION, statusNotices }),
+    ).rejects.toThrow("Connection terminated unexpectedly");
+
+    const startedAt = new Date("2026-03-02T10:00:00Z");
+    const stale = mockPrisma({ lockedMonitor: alreadyDown, openIncident: { id: "inc_1", startedAt } });
+    const r = await processCheckResult(stale.prisma, snap({ health: "DOWN" }), up, {
+      region: REGION,
+      statusNotices,
+      now: new Date(startedAt.getTime() - 1_000),
+    });
+    expect(r.superseded).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("recordHeartbeat resolves the notice of the outage a ping ends", async () => {
+    const { prisma } = mockPrisma({
+      monitorRow: heartbeatRow(),
+      openIncident: { id: "inc_hb", startedAt: new Date(Date.now() - 120_000) },
+    });
+    const { statusNotices, calls } = spyStatusNotices();
+    const result = await recordHeartbeat(prisma, "mon_1", { statusNotices });
+    expect(result?.transition).toBe("recovered");
+    expect(calls).toEqual([{ kind: "resolved", incidentId: "inc_hb" }]);
   });
 });

@@ -10,10 +10,21 @@ interface Added {
   opts: { jobId?: string };
 }
 
+/**
+ * BullMQ 5's own rule (Job.validateOptions): a custom id containing ":" must
+ * split into exactly three parts, or add() throws "Custom Id cannot contain :".
+ * The notifier enqueues best-effort and swallows that error, so a fake queue
+ * that accepted any id let every status-page email be silently dropped.
+ */
+function bullmqRejects(jobId: string | undefined): boolean {
+  return jobId !== undefined && jobId.includes(":") && jobId.split(":").length !== 3;
+}
+
 function fakeQueue(): { queue: EmailQueue; added: Added[] } {
   const added: Added[] = [];
   const queue = {
     add: async (name: string, data: EmailJob, opts: { jobId?: string }) => {
+      if (bullmqRejects(opts.jobId)) throw new Error("Custom Id cannot contain :");
       added.push({ name, data, opts });
       return { id: opts.jobId ?? "x" };
     },
@@ -51,7 +62,7 @@ describe("status notifier", () => {
     });
     expect(added).toHaveLength(1);
     expect(added[0]!.data.template).toBe("status_subscribe_confirm");
-    expect(added[0]!.opts.jobId).toBe("status-confirm:abc123");
+    expect(added[0]!.opts.jobId).toBe("status-confirm.abc123");
   });
 
   it("fans out an incident to every active subscriber with an idempotent jobId", async () => {
@@ -69,7 +80,7 @@ describe("status notifier", () => {
 
     expect(added).toHaveLength(2);
     expect(added.map((a) => a.data.template)).toEqual(["status_incident_opened", "status_incident_opened"]);
-    expect(added[0]!.opts.jobId).toBe("status-incident:opened:inc_1:upd_1:s1");
+    expect(added[0]!.opts.jobId).toBe("status-incident.opened.inc_1.upd_1.s1");
     const job = added[0]!.data;
     if (job.template === "status_incident_opened") {
       expect(job.publicUrl).toBe("https://app/status/acme");

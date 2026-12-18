@@ -42,6 +42,15 @@ export interface PublicStatusIncident {
   updates: PublicStatusIncidentUpdate[];
 }
 
+/**
+ * A notice as the dashboard lists it: the public shape plus whether automation
+ * published it. Built from its own select (AUTHED_INCIDENT_SELECT), so the
+ * public serializers can never pick up the link to the monitor incident.
+ */
+export interface StatusPageIncidentItem extends PublicStatusIncident {
+  automatic?: boolean;
+}
+
 export interface PublicStatusPage {
   name: string;
   slug: string;
@@ -99,6 +108,8 @@ export interface StatusPageSummary {
   /** Convenience flag kept for backward compatibility (visibility === PUBLIC). */
   isPublic: boolean;
   branding: StatusPageBranding | null;
+  /** Opt-in: publish and resolve a written notice automatically per monitor incident. */
+  autoIncidentNotices: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -127,6 +138,7 @@ export interface StatusPageCreateInput {
   visibility?: StatusPageVisibility;
   isPublic?: boolean;
   branding?: StatusPageBranding | null;
+  autoIncidentNotices?: boolean;
   components?: StatusPageComponentInput[];
 }
 
@@ -270,7 +282,7 @@ export interface StatusPageService {
     organizationId: string,
     pageId: string,
     query: StatusPageListQuery,
-  ): Promise<Page<PublicStatusIncident> | null>;
+  ): Promise<Page<StatusPageIncidentItem> | null>;
   listSubscribers(
     organizationId: string,
     pageId: string,
@@ -397,6 +409,12 @@ const INCIDENT_SELECT = {
 
 type IncidentRow = Prisma.StatusPageIncidentGetPayload<{ select: typeof INCIDENT_SELECT }>;
 
+/** Dashboard only — never used for a public read. */
+const AUTHED_INCIDENT_SELECT = {
+  ...INCIDENT_SELECT,
+  sourceIncidentId: true,
+} satisfies Prisma.StatusPageIncidentSelect;
+
 const SUMMARY_SELECT = {
   id: true,
   name: true,
@@ -405,6 +423,7 @@ const SUMMARY_SELECT = {
   customDomain: true,
   visibility: true,
   branding: true,
+  autoIncidentNotices: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.StatusPageSelect;
@@ -479,6 +498,7 @@ function toSummary(row: SummaryRow): StatusPageSummary {
     visibility: row.visibility,
     isPublic: row.visibility === "PUBLIC",
     branding: toBranding(row.branding),
+    autoIncidentNotices: row.autoIncidentNotices,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -665,6 +685,7 @@ export function createStatusPageService(deps: {
           customDomain: input.customDomain ?? null,
           visibility: resolveVisibility(input.visibility, input.isPublic) ?? "PUBLIC",
           branding: (input.branding ?? undefined) as Prisma.InputJsonValue | undefined,
+          autoIncidentNotices: input.autoIncidentNotices ?? false,
           createdById: actor.userId,
           updatedById: actor.userId,
           components: input.components?.length
@@ -708,6 +729,7 @@ export function createStatusPageService(deps: {
       if (input.customDomain !== undefined) data.customDomain = input.customDomain;
       const visibility = resolveVisibility(input.visibility, input.isPublic);
       if (visibility !== undefined) data.visibility = visibility;
+      if (input.autoIncidentNotices !== undefined) data.autoIncidentNotices = input.autoIncidentNotices;
       if (input.branding !== undefined) {
         data.branding =
           input.branding === null
@@ -903,9 +925,12 @@ export function createStatusPageService(deps: {
         where: { AND: conditions },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: query.limit + 1,
-        select: INCIDENT_SELECT,
+        select: AUTHED_INCIDENT_SELECT,
       });
-      return buildPage(rows.map(toIncident), query.limit);
+      return buildPage(
+        rows.map((row) => ({ ...toIncident(row), automatic: row.sourceIncidentId !== null })),
+        query.limit,
+      );
     },
 
     async listSubscribers(organizationId, pageId, query) {

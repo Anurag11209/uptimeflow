@@ -104,6 +104,12 @@ const schema = z
     RATE_LIMIT_POINTS: z.coerce.number().int().min(1).default(120),
     RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
 
+    // Public status reads (GET /status/:slug, /incidents, /history) are served
+    // from a strict per-process cache for this long, so a page under heavy
+    // traffic costs one query per TTL per API process. It is also the most a
+    // public read can lag the database. 0 turns the cache off.
+    STATUS_PAGE_CACHE_TTL_MS: blankAsUnset(z.coerce.number().int().min(0).max(60_000).default(2_000)),
+
     // How many reverse proxies between the internet and this process append
     // the address they saw to X-Forwarded-For: 1 behind the load balancer, 2
     // with a CDN in front of it, 0 when clients connect directly. The client

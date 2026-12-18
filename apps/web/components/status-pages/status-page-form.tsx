@@ -239,6 +239,28 @@ export function StatusPageForm({
         </Field>
       </Section>
 
+      <Section
+        title="Incident notices"
+        description="Written notices on the public page. You can always publish and update them by hand."
+      >
+        <label className="flex items-start gap-2 text-sm text-text">
+          <input
+            id="autoIncidentNotices"
+            type="checkbox"
+            checked={state.autoIncidentNotices}
+            onChange={(e) => update("autoIncidentNotices", e.target.checked)}
+            className="mt-0.5 size-4 rounded border-line bg-panel-2 accent-brand"
+            aria-describedby="autoIncidentNotices-hint"
+          />
+          Publish incident notices automatically
+        </label>
+        <p id="autoIncidentNotices-hint" className="text-xs text-muted">
+          When a monitor linked to a component on this page goes down, post a notice naming the
+          component — never the monitor, its URL or the error — and resolve that same notice when it
+          recovers. Subscribers are emailed as for a manual notice. Your own updates are kept.
+        </p>
+      </Section>
+
       <Section title="Branding" description="Customize how the public page looks.">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Logo URL" htmlFor="logoUrl" error={errors.logoUrl}>

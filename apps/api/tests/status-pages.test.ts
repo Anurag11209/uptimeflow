@@ -47,6 +47,7 @@ const summary: StatusPageSummary = {
   visibility: "PUBLIC",
   isPublic: true,
   branding: null,
+  autoIncidentNotices: false,
   createdAt: new Date("2026-06-15T00:00:00Z"),
   updatedAt: new Date("2026-06-15T00:00:00Z"),
 };
@@ -266,6 +267,28 @@ describe("authed status page CRUD", () => {
 
     const del = await request(authedApp("developer")).delete(`${ORG}/sp_1`).set("x-test-user", "u1");
     expect(del.status).toBe(204);
+  });
+
+  it("accepts the automatic-notices opt-in on create and update, and nothing but a boolean", async () => {
+    const create = await request(authedApp("developer"))
+      .post(ORG)
+      .set("x-test-user", "u1")
+      .send({ name: "Status", slug: "acme-status" });
+    expect(create.status).toBe(201);
+    expect(create.body.autoIncidentNotices).toBe(false); // off unless asked for
+
+    const on = await request(authedApp("developer"))
+      .patch(`${ORG}/sp_1`)
+      .set("x-test-user", "u1")
+      .send({ autoIncidentNotices: true });
+    expect(on.status).toBe(200);
+    expect(on.body.autoIncidentNotices).toBe(true);
+
+    const bad = await request(authedApp("developer"))
+      .patch(`${ORG}/sp_1`)
+      .set("x-test-user", "u1")
+      .send({ autoIncidentNotices: "yes" });
+    expect(bad.status).toBe(400);
   });
 
   it("rejects an invalid slug", async () => {

@@ -118,6 +118,12 @@ describe("buildStatusPagePayload", () => {
     expect(payload.customDomain).toBeNull();
     expect(payload.visibility).toBe("UNLISTED");
   });
+
+  it("sends automatic notices off unless the page opts in", () => {
+    expect(defaultStatusPageForm().autoIncidentNotices).toBe(false);
+    expect(buildStatusPagePayload(form()).autoIncidentNotices).toBe(false);
+    expect(buildStatusPagePayload(form({ autoIncidentNotices: true })).autoIncidentNotices).toBe(true);
+  });
 });
 
 describe("formFromStatusPage", () => {
@@ -131,10 +137,13 @@ describe("formFromStatusPage", () => {
       visibility: "PRIVATE",
       isPublic: false,
       branding: { accent: "#fff", footerText: "© Acme", timezone: "Europe/London" },
+      autoIncidentNotices: true,
       createdAt: "2026-01-01T00:00:00Z",
       updatedAt: "2026-01-01T00:00:00Z",
     };
     const state = formFromStatusPage(summary);
+    expect(state.autoIncidentNotices).toBe(true);
+    expect(formFromStatusPage({ ...summary, autoIncidentNotices: false }).autoIncidentNotices).toBe(false);
     expect(state.visibility).toBe("PRIVATE");
     expect(state.accent).toBe("#fff");
     expect(state.timezone).toBe("Europe/London");

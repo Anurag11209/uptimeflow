@@ -3,7 +3,9 @@ import type { AuditEvent } from "@backend-uptime/shared";
 import type { AlertDispatcher } from "./alerting/dispatcher.js";
 import type { IntegrationDispatcher } from "./integrations/dispatcher.js";
 import type { EscalationStarter } from "./escalation/engine.js";
-import { detectFlapping } from "./flapping.js";
+import type { StatusNoticePublisher } from "./status-notices.js";
+import { detectFlapping, FLAPPING_SUPPRESSED } from "./flapping.js";
+import { downFingerprint } from "./incident-fingerprint.js";
 import { DEFAULT_REGION } from "./queues.js";
 import { toMonitorState, transition, type MonitorState } from "./state-machine.js";
 import type { AssertionDef, MonitorSnapshot, ProbeOutcome } from "./types.js";
@@ -36,6 +38,14 @@ export interface ProcessOptions {
   integrations?: IntegrationDispatcher;
   /** Optional escalation engine; used when the monitor has an escalation policy. */
   escalation?: EscalationStarter;
+  /**
+   * Optional automatic public notices (status pages that opted in). Called
+   * after the commit: on open, on resolve, and (monitorStillDown) on every
+   * check that leaves the monitor down under an incident that is already
+   * open, so an opening notice whose publish failed is written by a later
+   * check. Idempotent, so repeated or concurrent calls are safe.
+   */
+  statusNotices?: StatusNoticePublisher;
   logger?: PipelineLogger;
 }
 
@@ -184,13 +194,6 @@ async function addEvent(
   });
 }
 
-/**
- * Dedupe key of the one automatic ("down") incident a monitor can have open,
- * unique per monitor. Resolving an incident gives the key up, both here and in
- * the API's manual resolve, so the next outage can open a fresh incident.
- */
-const downFingerprint = (monitorId: string): string => `${monitorId}:down`;
-
 interface OpenIncident {
   id: string;
   startedAt: Date;
@@ -316,6 +319,46 @@ async function dispatchIntegration(
 }
 
 /**
+ * Best-effort automatic public notices — like the integration fan-out, a
+ * failure here is logged and never fails a check (the incident and its alerts
+ * already stand). The publisher is idempotent, which is what makes calling it
+ * again from a retried or concurrent check harmless.
+ */
+async function publishStatusNotices(
+  opts: ProcessOptions,
+  kind: "opened" | "resolved",
+  ctx: { incidentId: string; monitorId: string },
+): Promise<void> {
+  if (!opts.statusNotices) return;
+  try {
+    if (kind === "opened") await opts.statusNotices.incidentOpened(ctx.incidentId);
+    else await opts.statusNotices.incidentResolved(ctx.incidentId);
+  } catch (err) {
+    opts.logger?.warn(
+      { ...ctx, kind, err: err instanceof Error ? err.message : String(err) },
+      "status notice publish failed",
+    );
+  }
+}
+
+/**
+ * Best-effort like publishStatusNotices: a check that leaves the monitor down
+ * asks for any opening notice its outage still lacks. One read when none is
+ * missing; never fails the check.
+ */
+async function recheckStatusNotices(opts: ProcessOptions, monitor: MonitorSnapshot): Promise<void> {
+  if (!opts.statusNotices) return;
+  try {
+    await opts.statusNotices.monitorStillDown({ id: monitor.id, organizationId: monitor.organizationId });
+  } catch (err) {
+    opts.logger?.warn(
+      { monitorId: monitor.id, kind: "still-down", err: err instanceof Error ? err.message : String(err) },
+      "status notice publish failed",
+    );
+  }
+}
+
+/**
  * Resolve the monitor's automatic incident. Conditional on it still being open
  * and holding the fingerprint: a person can resolve it in the API, which does
  * not take the monitor lock, and if they got there first their resolution
@@ -387,7 +430,12 @@ async function resolveIncident(
  * outage and a resume after it, is resolved by the next healthy check.
  *
  * Notifications go out after the commit, and only from the check whose
- * transaction opened or resolved the incident.
+ * transaction opened or resolved the incident. Automatic status notices go
+ * last, after the people who respond have been told, and add one rule: a
+ * check that leaves the monitor down under an incident that is already open
+ * asks for any opening notice that incident still lacks (one read when none
+ * is missing). The opening check published it best-effort, and no later
+ * check opens the incident again to retry.
  *
  * Maintenance windows with suppressAlerts force MAINTENANCE and skip incidents.
  * All writes carry the monitor's organizationId, preserving tenant isolation.
@@ -499,7 +547,7 @@ export async function processCheckResult(
         if (flapping) {
           // Alert deduplication: record the incident but suppress the notification.
           await addEvent(tx, openedIncidentId, "STATUS_CHANGED", "Flapping detected — alert suppressed.", now, {
-            flapping: true,
+            ...FLAPPING_SUPPRESSED,
           });
           await writeAudit(tx, {
             organizationId: monitor.organizationId,
@@ -526,6 +574,10 @@ export async function processCheckResult(
       await addEvent(tx, stillOpen.id, "STATUS_CHANGED", "Still failing during recovery.", now);
     }
 
+    // The outage goes on under an incident an earlier check opened (or one
+    // that began before a maintenance window or a pause).
+    const ongoingIncidentId = decision.state === "DOWN" && stillOpen ? stillOpen.id : null;
+
     return {
       superseded: false as const,
       current,
@@ -534,6 +586,7 @@ export async function processCheckResult(
       recoveredIncidentId,
       openedIncidentId,
       relapsedIncidentId,
+      ongoingIncidentId,
       flapping,
     };
   }, STATE_STEP_TX);
@@ -585,6 +638,9 @@ export async function processCheckResult(
       kind: "resolved",
       claimedIntegrations: resolved?.claims,
     });
+    // Public notice last, as on open. A lost resolution here is completed by
+    // the reconciler (createStatusNoticeReconciler).
+    await publishStatusNotices(opts, "resolved", { incidentId: recoveredIncidentId, monitorId: monitor.id });
     opts.logger?.info(
       { monitorId: monitor.id, incidentId: recoveredIncidentId, alertsEnqueued: resolved?.enqueued ?? 0 },
       "monitor recovered",
@@ -631,11 +687,25 @@ export async function processCheckResult(
         kind: "opened",
         claimedIntegrations: opened?.claims,
       });
+      // Public notice last: the people who respond hear first. Flapping
+      // incidents publish none, for the same reason they page no one.
+      await publishStatusNotices(opts, "opened", { incidentId: openedIncidentId, monitorId: monitor.id });
       opts.logger?.warn(
         { monitorId: monitor.id, incidentId: openedIncidentId, alertsEnqueued: opened?.enqueued ?? 0 },
         "monitor down",
       );
     }
+  } else if (step.ongoingIncidentId) {
+    // Still down, or down again after a recovery attempt, under an incident an
+    // earlier check opened. That check published the opening notice after its
+    // commit, best-effort: if the publish failed, or the worker stopped first,
+    // nothing retries it, since no later check (nor the job's own retry) opens
+    // the incident again. So every check that finds the outage still going
+    // asks. The publisher looks first for an opted-in page that lacks the open
+    // incident's notice (one read, which in the usual case finds none) and only
+    // then publishes, never for an incident opened while flapping. Alerts are
+    // not repeated: they belong to the check that opened the incident.
+    await recheckStatusNotices(opts, monitor);
   }
 
   return {
@@ -661,7 +731,14 @@ export async function processCheckResult(
 export async function recordHeartbeat(
   prisma: PrismaClient,
   monitorId: string,
-  opts: { now?: Date; region?: ProbeRegion; alerts?: AlertDispatcher; logger?: PipelineLogger } = {},
+  opts: {
+    now?: Date;
+    region?: ProbeRegion;
+    alerts?: AlertDispatcher;
+    /** Resolves the automatic notice of an outage this ping ends. */
+    statusNotices?: StatusNoticePublisher;
+    logger?: PipelineLogger;
+  } = {},
 ): Promise<ProcessResult | null> {
   const now = opts.now ?? new Date();
   const row = await prisma.monitor.findFirst({
@@ -676,6 +753,7 @@ export async function recordHeartbeat(
     now,
     isHeartbeatPing: true,
     alerts: opts.alerts,
+    statusNotices: opts.statusNotices,
     logger: opts.logger,
   });
 }

@@ -3,6 +3,7 @@ import type { PrismaClient } from "@backend-uptime/db";
 import type { AlertDispatcher } from "./alerting/dispatcher.js";
 import type { IntegrationDispatcher } from "./integrations/dispatcher.js";
 import type { EscalationStarter } from "./escalation/engine.js";
+import type { StatusNoticePublisher } from "./status-notices.js";
 import { executeCheck } from "./execute.js";
 import { processCheckResult, toSnapshot, type MonitorRow, type PipelineLogger } from "./pipeline.js";
 import { defaultProbes } from "./probes/index.js";
@@ -21,6 +22,8 @@ export interface CheckProcessorDeps {
   integrations?: IntegrationDispatcher;
   /** Optional escalation engine, passed through to the result pipeline. */
   escalation?: EscalationStarter;
+  /** Optional automatic public notices, passed through to the result pipeline. */
+  statusNotices?: StatusNoticePublisher;
   logger?: ProcessorLogger;
 }
 
@@ -64,6 +67,7 @@ export function createCheckProcessor(deps: CheckProcessorDeps) {
       alerts: deps.alerts,
       integrations: deps.integrations,
       escalation: deps.escalation,
+      statusNotices: deps.statusNotices,
       logger: deps.logger,
     });
 

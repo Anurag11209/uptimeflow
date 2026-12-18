@@ -3,6 +3,11 @@ import { toNodeHandler } from "better-auth/node";
 import { withCloneableRequest } from "./middleware/cloneable-auth-request.js";
 import type { PrismaClient } from "@backend-uptime/db";
 import type { AlertEnqueuer } from "@backend-uptime/monitoring";
+import {
+  createStatusNoticePublisher,
+  type StatusNoticeNotifier,
+  type StatusNoticePublisher,
+} from "@backend-uptime/monitoring";
 import type { AuthHandler, GetSession } from "./context.js";
 import type { Env } from "./env.js";
 import { boundedAuthBody } from "./middleware/auth-request-body.js";
@@ -59,6 +64,7 @@ import {
   type CustomDomainService,
 } from "./services/custom-domain.service.js";
 import { statusPagesRouter } from "./routes/status-pages.js";
+import { withPublicReadCache } from "./services/public-status-cache.js";
 import { statusPagesAuthedRouter } from "./routes/status-pages.authed.js";
 import {
   createStatusPageService,
@@ -85,6 +91,27 @@ import { monitorsRouter } from "./routes/monitors.js";
 import { alertChannelsRouter } from "./routes/alert-channels.js";
 import { analyticsRouter } from "./routes/analytics.js";
 import { organizationSettingsRouter } from "./routes/organization-settings.js";
+/**
+ * Automatic notices email a page's subscribers through the same notifier (and
+ * so the same templates and job ids) as a manually published notice.
+ */
+function noticeNotifierFrom(notifier: StatusNotifier): StatusNoticeNotifier {
+  return {
+    notify: (event) =>
+      notifier.notifyIncident({
+        statusPageId: event.statusPageId,
+        pageSlug: event.pageSlug,
+        pageName: event.pageName,
+        incidentId: event.noticeId,
+        updateId: event.updateId,
+        title: event.title,
+        phase: event.phase,
+        statusLabel: event.statusLabel,
+        body: event.body,
+      }),
+  };
+}
+
 export interface ServerServices {
   members: MemberService;
   auditLogs: AuditLogService;
@@ -124,6 +151,12 @@ export interface ServerDeps {
   billingProvider?: BillingProvider;
   /** Sends status-page subscriber emails; absent = no subscriber email (tests/dev). */
   statusNotifier?: StatusNotifier;
+  /**
+   * Automatic public notices. Used by the heartbeat ingest, where a ping can end
+   * an outage and must resolve its notice. Defaults to one built from prisma
+   * (subscriber email through statusNotifier, when present).
+   */
+  statusNotices?: StatusNoticePublisher;
   /**
    * Real monitor-alert queue, used to put operator test sends on the same path
    * a genuine alert takes. Absent in tests and when Redis is unconfigured.
@@ -202,6 +235,20 @@ export function createServer(deps: ServerDeps): Express {
       deps.services?.orgSettings ?? createOrgSettingsService({ prisma: deps.prisma, auditLogs }),
   };
 
+  // Public status reads go through a strict short-TTL cache (see
+  // public-status-cache.ts). The authed router shares the same wrapper so an
+  // operator's own write clears it at once. Off when the TTL is 0/unset.
+  const publicStatusPages = withPublicReadCache(services.statusPages, {
+    ttlMs: deps.env.STATUS_PAGE_CACHE_TTL_MS ?? 0,
+  });
+  const statusNotices =
+    deps.statusNotices ??
+    createStatusNoticePublisher({
+      prisma: deps.prisma,
+      notifier: deps.statusNotifier ? noticeNotifierFrom(deps.statusNotifier) : undefined,
+      logger: deps.logger,
+    });
+
   const app = express();
 
   app.disable("x-powered-by");
@@ -263,7 +310,7 @@ export function createServer(deps: ServerDeps): Express {
   app.use(domainResolutionRouter({ service: services.customDomains }));
   // Public status pages (/status/:slug …). Unauthenticated; the mutating
   // subscribe/verify/unsubscribe routes carry their own rate limiter.
-  app.use(statusPagesRouter({ statusPages: services.statusPages, rateLimiter: deps.rateLimiter }));
+  app.use(statusPagesRouter({ statusPages: publicStatusPages, rateLimiter: deps.rateLimiter }));
 
   // Versioned REST surface.
   const v1 = Router();
@@ -274,7 +321,7 @@ export function createServer(deps: ServerDeps): Express {
 
   // Heartbeat ingest is unauthenticated (the monitor UUID is the secret); it is
   // still rate limited via the v1 limiter above.
-  v1.use("/heartbeats", heartbeatsRouter({ prisma: deps.prisma }));
+  v1.use("/heartbeats", heartbeatsRouter({ prisma: deps.prisma, statusNotices }));
 
   // /me is about the signed-in human, so it stays cookie-session only.
   v1.use("/me", requireSession(deps.getSession), meRouter({ prisma: deps.prisma }));
@@ -366,7 +413,7 @@ export function createServer(deps: ServerDeps): Express {
   v1.use(
     "/organizations/:organizationId/status-pages",
     authn,
-    statusPagesAuthedRouter({ prisma: deps.prisma, statusPages: services.statusPages }),
+    statusPagesAuthedRouter({ prisma: deps.prisma, statusPages: publicStatusPages }),
   );
   v1.use(
     "/organizations/:organizationId/maintenance-windows",
