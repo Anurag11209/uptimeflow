@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Mail } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import {
   AccountCard,
   AccountNotice,
@@ -13,10 +14,13 @@ import {
 } from "@/components/auth/account-form";
 import { authClient } from "@/lib/auth-client";
 import {
-  PASSWORD_TOO_SHORT,
+  SIGN_UP_FIELDS,
+  SIGN_UP_MISSING,
   UNREACHABLE,
+  signUpFieldErrors,
   signUpProblem,
   type SignUpField,
+  type SignUpFieldErrors,
   type SignUpProblem,
 } from "@/lib/auth-messages";
 
@@ -24,8 +28,11 @@ export default function SignUpPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  // A field's problem is shown under that field; anything else above the form.
+  // A refusal from the server, or no answer at all: shown under the field it is
+  // about, otherwise above the form.
   const [error, setError] = useState<SignUpProblem | null>(null);
+  // The form's own checks, each under its field: found before anything is sent.
+  const [problems, setProblems] = useState<SignUpFieldErrors>({});
   const [pending, setPending] = useState(false);
   const [done, setDone] = useState(false);
 
@@ -67,16 +74,19 @@ export default function SignUpPage() {
     }
   }, [done]);
 
+  const inputs = { name: nameInput, email: emailInput, password: passwordInput };
+
   function fail(problem: SignUpProblem) {
     setError(problem);
-    const input = { name: nameInput, email: emailInput, password: passwordInput };
-    if (problem.field) input[problem.field].current?.focus();
+    if (problem.field) inputs[problem.field].current?.focus();
   }
 
-  const fieldError = (field: SignUpField) => (error?.field === field ? error.message : null);
+  const fieldError = (field: SignUpField) =>
+    problems[field] ?? (error?.field === field ? error.message : null);
 
-  /** Editing the field an error is about clears it. */
+  /** Editing a field clears what was said about it. */
   function edited(field: SignUpField) {
+    setProblems((found) => (found[field] ? { ...found, [field]: undefined } : found));
     if (error?.field === field) setError(null);
   }
 
@@ -94,10 +104,18 @@ export default function SignUpPage() {
     setEmail(entered.email);
     setPassword(entered.password);
 
-    if (entered.password.length < 12) {
-      fail({ message: PASSWORD_TOO_SHORT, field: "password" });
+    // Every field is checked, so one submit names all there is to fix, each
+    // under its own field. Nothing is sent until they pass.
+    const found = signUpFieldErrors(entered);
+    const first = SIGN_UP_FIELDS.find((field) => found[field]);
+    if (first) {
+      // Rendered before focus moves, so the field already carries its message
+      // when a screen reader announces it.
+      flushSync(() => setProblems(found));
+      inputs[first].current?.focus();
       return;
     }
+    setProblems({});
 
     setPending(true);
     let signUpResult: Awaited<ReturnType<typeof authClient.signUp.email>>;
@@ -187,6 +205,14 @@ export default function SignUpPage() {
       </AccountCard>
     );
   }
+
+  // The length rule stays in view under the password, unless the message there
+  // already states it.
+  const passwordError = fieldError("password");
+  const passwordHint =
+    !passwordError || passwordError === SIGN_UP_MISSING.password
+      ? "At least 12 characters."
+      : undefined;
 
   return (
     <AccountCard
@@ -279,8 +305,8 @@ export default function SignUpPage() {
           required
           minLength={12}
           value={password}
-          hint={fieldError("password") ? undefined : "At least 12 characters."}
-          error={fieldError("password")}
+          hint={passwordHint}
+          error={passwordError}
           onChange={(e) => {
             setPassword(e.target.value);
             edited("password");

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   PASSWORD_TOO_SHORT,
+  SIGN_UP_FIELDS,
+  SIGN_UP_MISSING,
   TOO_MANY_ATTEMPTS,
   asSentence,
   signInProblem,
+  signUpFieldErrors,
   signUpProblem,
   socialSignInProblem,
 } from "../lib/auth-messages";
@@ -84,6 +87,53 @@ describe("sign-up", () => {
     });
     expect(signUpProblem({ status: 400 })).toEqual({ message: "Could not create your account.", field: null });
     expect(signUpProblem({ status: 429 })).toEqual({ message: TOO_MANY_ATTEMPTS, field: null });
+  });
+});
+
+describe("sign-up, before anything is sent", () => {
+  const valid = { name: "Ada Lovelace", email: "ada@example.test", password: "twelve-chars" };
+
+  it("names every empty field at once, in the order they are read", () => {
+    expect(SIGN_UP_FIELDS).toEqual(["name", "email", "password"]);
+    expect(signUpFieldErrors({ name: "", email: "", password: "" })).toEqual({
+      name: "Enter your full name.",
+      email: "Enter your email address.",
+      password: "Enter a password.",
+    });
+  });
+
+  it("names only the fields that are empty", () => {
+    expect(signUpFieldErrors({ ...valid, email: "" })).toEqual({ email: SIGN_UP_MISSING.email });
+    expect(signUpFieldErrors({ ...valid, name: "", password: "" })).toEqual({
+      name: SIGN_UP_MISSING.name,
+      password: SIGN_UP_MISSING.password,
+    });
+  });
+
+  it("refuses only an empty name: one with spaces, even spaces alone, is taken as typed", () => {
+    expect(signUpFieldErrors({ ...valid, name: "" })).toEqual({ name: "Enter your full name." });
+    for (const name of ["  Ada  Lovelace ", " Ada", "Ada ", " ", "   "]) {
+      expect(signUpFieldErrors({ ...valid, name }), JSON.stringify(name)).toEqual({});
+    }
+  });
+
+  it("counts spaces alone as an empty address, but takes a password as typed", () => {
+    expect(signUpFieldErrors({ ...valid, email: " " })).toEqual({ email: SIGN_UP_MISSING.email });
+    expect(signUpFieldErrors({ ...valid, password: " ".repeat(12) })).toEqual({});
+  });
+
+  it("keeps the 12-character rule, alongside any empty field", () => {
+    expect(signUpFieldErrors({ ...valid, password: "elevenchars" })).toEqual({
+      password: PASSWORD_TOO_SHORT,
+    });
+    expect(signUpFieldErrors({ ...valid, email: "", password: "x" })).toEqual({
+      email: SIGN_UP_MISSING.email,
+      password: PASSWORD_TOO_SHORT,
+    });
+  });
+
+  it("finds nothing in a complete form", () => {
+    expect(signUpFieldErrors(valid)).toEqual({});
   });
 });
 

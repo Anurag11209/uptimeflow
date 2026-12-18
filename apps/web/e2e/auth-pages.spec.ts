@@ -47,6 +47,43 @@ function posts(page: Page, endpoint: RegExp): Request[] {
   return seen;
 }
 
+/** Every request to the endpoint, whatever its method: a CORS preflight counts too. */
+function requests(page: Page, endpoint: RegExp): Request[] {
+  const seen: Request[] = [];
+  page.on("request", (r) => {
+    if (endpoint.test(r.url())) seen.push(r);
+  });
+  return seen;
+}
+
+/**
+ * The empty sign-up form after a submit: a message under each field, and each
+ * field marked invalid and described by its message (hint after it), so a
+ * screen reader gives the problem with the field.
+ */
+async function expectEveryFieldNamedAsEmpty(page: Page) {
+  const empty = [
+    ["name", "Enter your full name.", "Enter your full name."],
+    [
+      "email",
+      "Enter your email address.",
+      "Enter your email address. We'll send a verification link to this address.",
+    ],
+    ["password", "Enter a password.", "Enter a password. At least 12 characters."],
+  ] as const;
+  for (const [field, message, description] of empty) {
+    await expect(page.locator(`#${field}-error`)).toHaveText(message);
+    await expect(page.locator(`#${field}-error`)).toBeVisible();
+    await expect(page.locator(`#${field}`)).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator(`#${field}`)).toHaveAttribute(
+      "aria-describedby",
+      new RegExp(`(^| )${field}-error( |$)`),
+    );
+    await expect(page.locator(`#${field}`)).toHaveAccessibleDescription(description);
+  }
+  await expect(page.locator(".uf-auth-field-error")).toHaveCount(3);
+}
+
 test.describe("theme", () => {
   for (const path of ["/sign-in", "/sign-up"]) {
     test(`${path} follows the system until the visitor chooses`, async ({ page }) => {
@@ -188,6 +225,160 @@ test.describe("sign-up", () => {
     // Typing again clears it.
     await page.fill("#password", PASSWORD);
     await expect(page.locator("#password-error")).toHaveCount(0);
+  });
+
+  test("names every empty field at that field, starts at the first, and sends nothing", async ({
+    page,
+  }) => {
+    const signups = requests(page, SIGNUP);
+    await page.goto("/sign-up");
+    await hydrated(page, "#name");
+    await page.click("button[type=submit]");
+
+    await expectEveryFieldNamedAsEmpty(page);
+    await expect(page.locator("#name")).toBeFocused();
+    expect(signups, "an incomplete form must not reach the API").toHaveLength(0);
+  });
+
+  test("Enter in Full name on the empty form keeps focus there, names all three, sends nothing", async ({
+    page,
+  }) => {
+    const signups = requests(page, SIGNUP);
+    await page.goto("/sign-up");
+    await hydrated(page, "#name");
+    // By keyboard, as a visitor gets there: the logo, then Full name.
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#name")).toBeFocused();
+    // Any moment focus leaves a field from here on, even to come straight back.
+    await page.evaluate(() => {
+      const w = window as Window & { focusLeft?: string[] };
+      w.focusLeft = [];
+      document.addEventListener("focusout", (e) => w.focusLeft?.push((e.target as Element).id));
+    });
+
+    await page.keyboard.press("Enter");
+
+    await expectEveryFieldNamedAsEmpty(page);
+    // Focus was already where it would have gone. It stays, never leaving.
+    await expect(page.locator("#name")).toBeFocused();
+    expect(
+      await page.evaluate(() => (window as Window & { focusLeft?: string[] }).focusLeft),
+    ).toEqual([]);
+    // Handled on the page: no native submission either.
+    await expect(page).toHaveURL(/\/sign-up$/);
+    expect(signups, "an incomplete form must not reach the API").toHaveLength(0);
+  });
+
+  test("names only an empty name, and keeps any other exactly as typed, spaces and all", async ({
+    page,
+  }) => {
+    const sent: Record<string, unknown>[] = [];
+    await page.route(SIGNUP, async (route) => {
+      sent.push(route.request().postDataJSON());
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ token: null, user: { id: "stub", email: "spaced@example.test" } }),
+      });
+    });
+    await page.goto("/sign-up");
+    await hydrated(page, "#name");
+    await page.fill("#email", "spaced@example.test");
+    await page.fill("#password", PASSWORD);
+
+    // Empty: named at the field, and nothing is sent.
+    await page.click("button[type=submit]");
+    await expect(page.locator("#name-error")).toHaveText("Enter your full name.");
+    await expect(page.locator(".uf-auth-field-error")).toHaveCount(1);
+    expect(sent).toHaveLength(0);
+
+    // Anything typed is a name, as it always has been: spaces before, between
+    // and after, or spaces alone. Each is sent exactly as typed, and the field
+    // still shows it exactly on the way back to the form.
+    for (const [index, typed] of ["  Ada  Lovelace ", "   "].entries()) {
+      await page.locator("#name").clear();
+      await page.locator("#name").pressSequentially(typed);
+      await page.click("button[type=submit]");
+      await expect(page.getByRole("heading", { level: 1, name: "Check your inbox" })).toBeFocused();
+      expect(sent).toHaveLength(index + 1);
+      expect(sent[index]?.name).toBe(typed);
+      expect(sent[index]).toMatchObject({ email: "spaced@example.test", password: PASSWORD });
+
+      await page.getByRole("button", { name: "Use a different email" }).click();
+      await expect(page.locator("#name")).toHaveValue(typed);
+      await expect(page.locator("#name-error")).toHaveCount(0);
+    }
+  });
+
+  test("keeps what was typed, and starts at the first field still to fix", async ({ page }) => {
+    const signups = requests(page, SIGNUP);
+    await page.goto("/sign-up");
+    await hydrated(page, "#name");
+    await page.fill("#name", "Ada Probe");
+    await page.fill("#password", "elevenchars");
+    await page.press("#password", "Enter");
+
+    // Every problem at once: the empty address, and the existing length rule.
+    await expect(page.locator("#email-error")).toHaveText("Enter your email address.");
+    await expect(page.locator("#password-error")).toHaveText(
+      "Password must be at least 12 characters.",
+    );
+    await expect(page.locator("#name-error")).toHaveCount(0);
+    await expect(page.locator("#name")).not.toHaveAttribute("aria-invalid");
+    await expect(page.locator("#email")).toBeFocused();
+
+    await expect(page.locator("#name")).toHaveValue("Ada Probe");
+    await expect(page.locator("#email")).toHaveValue("");
+    await expect(page.locator("#password")).toHaveValue("elevenchars");
+    expect(signups, "an incomplete form must not reach the API").toHaveLength(0);
+  });
+
+  test("fixing a field clears its message, and the corrected form signs up as before", async ({
+    page,
+  }) => {
+    const sent: Record<string, unknown>[] = [];
+    await page.route(SIGNUP, async (route) => {
+      sent.push(route.request().postDataJSON());
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ token: null, user: { id: "stub", email: "fixed@example.test" } }),
+      });
+    });
+    await page.goto("/sign-up");
+    await hydrated(page, "#name");
+    await page.click("button[type=submit]");
+    await expect(page.locator(".uf-auth-field-error")).toHaveCount(3);
+
+    // Each message goes as soon as its field is edited; the others stay.
+    const fixes = [
+      ["#name", "Fixed Probe"],
+      ["#email", "fixed@example.test"],
+      ["#password", PASSWORD],
+    ] as const;
+    for (const [index, [field, value]] of fixes.entries()) {
+      await page.fill(field, value);
+      await expect(page.locator(`${field}-error`)).toHaveCount(0);
+      await expect(page.locator(field)).not.toHaveAttribute("aria-invalid");
+      await expect(page.locator(field)).not.toHaveAttribute("aria-describedby", /-error/);
+      await expect(page.locator(".uf-auth-field-error")).toHaveCount(fixes.length - 1 - index);
+    }
+    await expect(page.locator("#password-hint")).toHaveText("At least 12 characters.");
+
+    await page.click("button[type=submit]");
+    await expect(page.getByRole("heading", { level: 1, name: "Check your inbox" })).toBeFocused();
+    await expect(page.locator(".uf-auth-lede")).toHaveText(
+      "We sent a verification link to fixed@example.test.",
+    );
+    // Exactly one request, with what was typed: the empty submit sent none.
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      name: "Fixed Probe",
+      email: "fixed@example.test",
+      password: PASSWORD,
+      callbackURL: "http://127.0.0.1:3100/verify-email",
+    });
   });
 });
 

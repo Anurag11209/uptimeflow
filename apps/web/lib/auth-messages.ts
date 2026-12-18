@@ -65,6 +65,37 @@ export interface SignUpProblem {
 /** The form's own check, made before anything is sent. Unchanged wording. */
 export const PASSWORD_TOO_SHORT = "Password must be at least 12 characters.";
 
+/** The sign-up fields in the order they are read: the first with a problem gets focus. */
+export const SIGN_UP_FIELDS: readonly SignUpField[] = ["name", "email", "password"];
+
+/** What a sign-up field says when it is left empty. */
+export const SIGN_UP_MISSING: Record<SignUpField, string> = {
+  name: "Enter your full name.",
+  email: "Enter your email address.",
+  password: "Enter a password.",
+};
+
+/** The form's own findings, by field. */
+export type SignUpFieldErrors = Partial<Record<SignUpField, string>>;
+
+/**
+ * The form's own checks, made before anything is sent: each field left empty,
+ * and the 12-character password rule. Every field is checked, so one submit
+ * names everything there is to fix.
+ */
+export function signUpFieldErrors(entered: Record<SignUpField, string>): SignUpFieldErrors {
+  const errors: SignUpFieldErrors = {};
+  // The name goes to the API exactly as typed, spaces and all, as it always
+  // has: only an empty one is refused here. An address of spaces alone is
+  // empty (an email field drops them from its value anyway). A password is
+  // taken as typed.
+  if (entered.name === "") errors.name = SIGN_UP_MISSING.name;
+  if (!entered.email.trim()) errors.email = SIGN_UP_MISSING.email;
+  if (!entered.password) errors.password = SIGN_UP_MISSING.password;
+  else if (entered.password.length < 12) errors.password = PASSWORD_TOO_SHORT;
+  return errors;
+}
+
 export function signUpProblem(error: AuthFailure): SignUpProblem {
   if (error?.status === 429) return { message: TOO_MANY_ATTEMPTS, field: null };
   if (error?.status !== undefined && error.status >= 500) return { message: UNAVAILABLE, field: null };
