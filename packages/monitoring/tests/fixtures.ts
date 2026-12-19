@@ -6,6 +6,7 @@ import type {
   EscalationStarter,
   MonitorSnapshot,
   ProbeSignal,
+  StatusNoticePublisher,
 } from "../src/index.js";
 
 /** A baseline HTTP monitor snapshot; override any field per test. */
@@ -59,8 +60,26 @@ export interface MockPrismaOptions {
   maintenance?: boolean;
   openIncident?: { id: string; startedAt: Date } | null;
   monitorRow?: Record<string, unknown> | null;
+  /**
+   * The monitor state the pipeline's row lock reads, as committed by earlier
+   * checks. Omitted: no row comes back and the pipeline goes on from the
+   * snapshot it was given, which is what most tests set up.
+   */
+  lockedMonitor?: { health: string; consecutiveFailures: number; consecutiveSuccesses: number };
+  /**
+   * Rows the conditional resolve updates (default 1). 0 is a resolve that
+   * lost to someone else's, such as a manual resolve in the API.
+   */
+  resolveCount?: number;
   /** Number of recent incidents detectFlapping sees (>= FLAP_THRESHOLD ⇒ flapping). */
   incidentCount?: number;
+  /**
+   * incident.create fails on the unique (monitorId, fingerprint) index. Under
+   * the monitor lock, another region or an earlier attempt that already opened
+   * the incident is seen as committed DOWN state instead, so this stands for a
+   * write the database refused.
+   */
+  incidentCreateConflict?: boolean;
   /** Stored windows, filtered by the pipeline's own query (overrides `maintenance`). */
   maintenanceWindows?: FakeMaintenanceWindow[];
 }
@@ -146,7 +165,14 @@ export function mockPrisma(options: MockPrismaOptions = {}): {
     audits: [],
   };
 
-  const prisma = {
+  const prisma: Record<string, unknown> = {
+    // The pipeline's state step: one interactive transaction. The fake runs it
+    // on the same recorder, so writes made inside it are captured as well.
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
+    // The step's idle-in-transaction limit, set before it takes the lock.
+    $executeRaw: async () => 1,
+    // The row lock (SELECT … FOR NO KEY UPDATE) on the monitor.
+    $queryRaw: async () => (options.lockedMonitor ? [options.lockedMonitor] : []),
     maintenanceWindow: {
       findFirst: async ({ where }: { where: MaintenanceWhere }) => {
         if (options.maintenanceWindows) {
@@ -171,6 +197,9 @@ export function mockPrisma(options: MockPrismaOptions = {}): {
     },
     incident: {
       create: async ({ data }: { data: Record<string, unknown> }) => {
+        if (options.incidentCreateConflict) {
+          throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+        }
         writes.incidentCreates.push(data);
         return { id: "inc_1" };
       },
@@ -179,6 +208,11 @@ export function mockPrisma(options: MockPrismaOptions = {}): {
       update: async ({ where, data }: { where: unknown; data: Record<string, unknown> }) => {
         writes.incidentUpdates.push({ where, data });
         return {};
+      },
+      updateMany: async ({ where, data }: { where: unknown; data: Record<string, unknown> }) => {
+        const count = options.resolveCount ?? 1;
+        if (count > 0) writes.incidentUpdates.push({ where, data });
+        return { count };
       },
     },
     incidentEvent: {
@@ -193,7 +227,42 @@ export function mockPrisma(options: MockPrismaOptions = {}): {
         return {};
       },
     },
-  } as unknown as PrismaClient;
+  };
 
-  return { prisma, writes };
+  return { prisma: prisma as unknown as PrismaClient, writes };
+}
+
+/** A call the publisher double captured: about an incident, or about a monitor found still down. */
+export type StatusNoticeCall =
+  | { kind: "opened" | "resolved"; incidentId: string }
+  | { kind: "still-down"; monitorId: string; organizationId: string };
+
+/** Capturing automatic-notice publisher double; `fail` makes every call throw. */
+export function spyStatusNotices(options: { fail?: boolean; order?: string[] } = {}): {
+  statusNotices: StatusNoticePublisher;
+  calls: StatusNoticeCall[];
+} {
+  const calls: StatusNoticeCall[] = [];
+  const record = (call: StatusNoticeCall) => {
+    calls.push(call);
+    options.order?.push(`notice:${call.kind}`);
+    if (options.fail) throw new Error("status notice store unavailable");
+  };
+  return {
+    calls,
+    statusNotices: {
+      incidentOpened: async (incidentId) => {
+        record({ kind: "opened", incidentId });
+        return { published: 1, resolved: 0, alreadyDone: 0 };
+      },
+      monitorStillDown: async (monitor) => {
+        record({ kind: "still-down", monitorId: monitor.id, organizationId: monitor.organizationId });
+        return { published: 0, resolved: 0, alreadyDone: 1 };
+      },
+      incidentResolved: async (incidentId) => {
+        record({ kind: "resolved", incidentId });
+        return { published: 0, resolved: 1, alreadyDone: 0 };
+      },
+    },
+  };
 }

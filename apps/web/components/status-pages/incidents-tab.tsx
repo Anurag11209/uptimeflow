@@ -324,6 +324,11 @@ function IncidentCard({
           <div className="mt-1.5 flex flex-wrap items-center gap-2">
             <Badge tone={status.tone}>{status.label}</Badge>
             <Badge tone={impact.tone}>{impact.label}</Badge>
+            {incident.automatic ? (
+              <Badge tone="muted" title="Published automatically by monitoring; resolves on recovery">
+                Automatic
+              </Badge>
+            ) : null}
             <span className="text-xs text-muted">Started {formatDateTime(incident.startedAt)}</span>
             {incident.resolvedAt ? (
               <span className="text-xs text-muted">· Resolved {formatDateTime(incident.resolvedAt)}</span>

@@ -13,7 +13,8 @@ export const FLAP_THRESHOLD = 3;
  * the incident is still recorded, but a fresh notification is suppressed.
  */
 export async function detectFlapping(
-  prisma: PrismaClient,
+  // Just the delegate it reads, so a transaction client works as well as the root client.
+  prisma: Pick<PrismaClient, "incident">,
   monitorId: string,
   now: Date,
   windowMs: number = FLAP_WINDOW_MS,
@@ -24,4 +25,25 @@ export async function detectFlapping(
     where: { monitorId, startedAt: { gte: since } },
   });
   return recent >= threshold;
+}
+
+/**
+ * Metadata of the timeline event that records an incident opened while its
+ * monitor was flapping. Such an incident pages nobody, and so publishes no
+ * public notice, for as long as it stays open. The pipeline writes the event
+ * in the transaction that opens the incident; later steps that must keep the
+ * suppression read it back with openedWhileFlapping.
+ */
+export const FLAPPING_SUPPRESSED = { flapping: true } as const;
+
+/** True when the incident was opened while its monitor was flapping (see FLAPPING_SUPPRESSED). */
+export async function openedWhileFlapping(
+  db: Pick<PrismaClient, "incidentEvent">,
+  incidentId: string,
+): Promise<boolean> {
+  const marker = await db.incidentEvent.findFirst({
+    where: { incidentId, type: "STATUS_CHANGED", metadata: { path: ["flapping"], equals: true } },
+    select: { id: true },
+  });
+  return marker !== null;
 }

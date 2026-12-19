@@ -24,6 +24,8 @@ export interface StatusPageFormState {
   accent: string;
   footerText: string;
   socialLinks: SocialLink[];
+  /** Off by default: automatic notices are an explicit per-page choice. */
+  autoIncidentNotices: boolean;
 }
 
 export type StatusPageFormErrors = Partial<Record<keyof StatusPageFormState, string>>;
@@ -46,6 +48,7 @@ export function defaultStatusPageForm(): StatusPageFormState {
     accent: "",
     footerText: "",
     socialLinks: [],
+    autoIncidentNotices: false,
   };
 }
 
@@ -63,6 +66,7 @@ export function formFromStatusPage(page: StatusPageSummary): StatusPageFormState
     accent: b.accent ?? "",
     footerText: b.footerText ?? "",
     socialLinks: b.socialLinks ?? [],
+    autoIncidentNotices: page.autoIncidentNotices ?? false,
   };
 }
 
@@ -133,5 +137,6 @@ export function buildStatusPagePayload(state: StatusPageFormState): StatusPagePa
     customDomain: state.customDomain.trim() || null,
     visibility: state.visibility,
     branding: buildBranding(state),
+    autoIncidentNotices: state.autoIncidentNotices,
   };
 }

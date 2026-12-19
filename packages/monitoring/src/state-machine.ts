@@ -41,7 +41,7 @@ export interface TransitionResult {
 }
 
 /** Collapse the persisted enum onto the five canonical states. */
-function normalize(current: MonitorHealth): MonitorState {
+export function toMonitorState(current: MonitorHealth): MonitorState {
   switch (current) {
     case "DOWN":
     case "RECOVERING":
@@ -59,7 +59,10 @@ function incidentAction(prev: MonitorState, next: MonitorState): IncidentAction 
   if (next === "DOWN" && prev !== "DOWN" && prev !== "RECOVERING") return "open";
   // Resolve when fully recovered to UP from a degraded/suppressed state. The
   // pipeline no-ops the resolve if no incident is actually open (e.g. a clean
-  // exit from MAINTENANCE), so emitting it here is safe.
+  // exit from MAINTENANCE), so emitting it here is safe. The pipeline does not
+  // rely on this edge alone: any check that leaves the monitor UP resolves an
+  // incident still open (see processCheckResult), so one whose resolve was
+  // lost is not left waiting for an edge that has already passed.
   if (next === "UP" && (prev === "DOWN" || prev === "RECOVERING" || prev === "MAINTENANCE")) {
     return "resolve";
   }
@@ -73,7 +76,7 @@ function incidentAction(prev: MonitorState, next: MonitorState): IncidentAction 
  * performs the persistence and incident/alert side effects.
  */
 export function transition(input: TransitionInput): TransitionResult {
-  const prev = normalize(input.current);
+  const prev = toMonitorState(input.current);
   const failure = !input.success;
 
   const consecutiveFailures = failure ? input.priorConsecutiveFailures + 1 : 0;

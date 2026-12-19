@@ -31,6 +31,19 @@ export function createEmailQueue(connection: Redis): EmailQueue {
   });
 }
 
+/**
+ * A deterministic job id built from its parts, for emails that must be sent at
+ * most once per (event, recipient).
+ *
+ * BullMQ 5 REJECTS a custom id containing ":" unless it splits into exactly
+ * three parts ("Custom Id cannot contain :"), and callers that enqueue
+ * best-effort swallow that error — so such an email is silently never sent.
+ * Parts are therefore joined with "." and any ":" inside a part is replaced.
+ */
+export function emailJobId(...parts: string[]): string {
+  return parts.map((part) => part.replaceAll(":", "_")).join(".");
+}
+
 /** Enqueue a transactional email; job name doubles as the template name. */
 export async function enqueueEmail(
   queue: EmailQueue,

@@ -19,6 +19,8 @@ import {
   type StatusHistoryComponent,
 } from "@/lib/status";
 import { fetchStatusHistory, fetchStatusIncidents, fetchStatusPage } from "@/lib/status-api";
+import { liveVersion } from "@/lib/status-live";
+import { LiveRefresh } from "./live-refresh";
 import { SubscribeForm } from "./subscribe-form";
 import { UptimeDayBar } from "./uptime-day-bar";
 
@@ -112,6 +114,8 @@ export default async function StatusPage({ params }: PageProps) {
         <SubscribeSection slug={page.slug} />
       </div>
       <Footer page={page} tz={tz} />
+      {/* Keeps an open page current: re-renders when the status changes. */}
+      <LiveRefresh slug={page.slug} version={liveVersion(page, incidents)} />
     </main>
   );
 }
@@ -174,7 +178,11 @@ function Hero({ page, overallUptime }: { page: PublicStatusPage; overallUptime: 
         )}
       >
         <StatusDot status={page.overallStatus} pulse size="lg" />
-        <p className="mt-2 font-[family-name:var(--font-display)] text-xl font-semibold text-text sm:text-2xl">
+        {/* Announced when a live refresh changes it. */}
+        <p
+          className="mt-2 font-[family-name:var(--font-display)] text-xl font-semibold text-text sm:text-2xl"
+          aria-live="polite"
+        >
           {overallHeadline(page.overallStatus)}
         </p>
         {overallUptime !== null ? (
@@ -404,15 +412,22 @@ function IncidentHistory({ incidents, tz }: { incidents: PublicStatusIncident[];
           <CardTitle id="history-heading">Past incidents</CardTitle>
         </CardHeader>
         <CardContent>
-          <ul className="flex flex-col gap-3">
-            {incidents.map((incident) => (
-              <li key={incident.id} className="flex items-center justify-between gap-4">
-                <span className="truncate text-sm text-text">{incident.title}</span>
-                <span className="shrink-0 text-xs text-muted">
-                  Resolved {incident.resolvedAt ? formatDate(incident.resolvedAt, tz) : ""}
-                </span>
-              </li>
-            ))}
+          <ul className="flex flex-col gap-4">
+            {incidents.map((incident) => {
+              // Updates come newest first: this is the resolution message.
+              const latest = incident.updates[0];
+              return (
+                <li key={incident.id}>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="truncate text-sm text-text">{incident.title}</span>
+                    <span className="shrink-0 text-xs text-muted">
+                      Resolved {incident.resolvedAt ? formatDate(incident.resolvedAt, tz) : ""}
+                    </span>
+                  </div>
+                  {latest ? <p className="mt-1 line-clamp-3 text-xs text-muted">{latest.body}</p> : null}
+                </li>
+              );
+            })}
           </ul>
         </CardContent>
       </Card>
