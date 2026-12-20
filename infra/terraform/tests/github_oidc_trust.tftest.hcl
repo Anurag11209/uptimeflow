@@ -4,6 +4,11 @@
 # that the sub condition is an exact StringEquals on that value, so feature
 # branches, tags and pull requests (which get other subjects) cannot assume it.
 #
+# That is the default (staging). With deploy_environment set (production), the
+# only trusted subject is "repo:<owner>/<repo>:environment:<name>", which
+# GitHub gives a job only when it names that environment; staging's
+# push-to-main subject must then be rejected.
+#
 # Runs offline: the AWS provider is mocked, so no credentials or backend are
 # needed. `terraform init -backend=false && terraform test` from infra/terraform.
 
@@ -119,4 +124,111 @@ run "rejects_a_wildcard_branch" {
     deploy_branch = "*"
   }
   expect_failures = [var.deploy_branch]
+}
+
+run "environment_trust_matches_only_that_environment" {
+  command = apply
+  module {
+    source = "./modules/github_oidc"
+  }
+  variables {
+    name_prefix        = "uptimeflow-production"
+    deploy_environment = "production"
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [
+        for c in s.condition : c.test == "StringEquals"
+        if c.variable == "token.actions.githubusercontent.com:sub"
+      ]
+    ]))
+    error_message = "The sub condition must be an exact StringEquals, never a StringLike pattern."
+  }
+
+  assert {
+    condition = flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [
+        for c in s.condition : c.values
+        if c.variable == "token.actions.githubusercontent.com:sub"
+      ]
+      ]) == [
+      "repo:Anurag11209/uptimeflow:environment:production",
+    ]
+    error_message = "With deploy_environment set, the role must trust exactly that environment's subject."
+  }
+
+  # Staging's deploy jobs name no environment, so their push-to-main subject
+  # must not match here, nor other environments, events or repos.
+  assert {
+    condition = length(setintersection(flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [
+        for c in s.condition : c.values
+        if c.variable == "token.actions.githubusercontent.com:sub"
+      ]
+      ]), [
+      "repo:Anurag11209/uptimeflow:ref:refs/heads/main",
+      "repo:Anurag11209/uptimeflow:environment:staging",
+      "repo:Anurag11209/uptimeflow:environment:production-preview",
+      "repo:Anurag11209/uptimeflow:pull_request",
+      "repo:Anurag11209/uptimeflow:ref:refs/tags/v1.0.0",
+      "repo:someone-else/uptimeflow:environment:production",
+    ])) == 0
+    error_message = "Staging's push-to-main subject, other environments, pull requests, tags and other repos must not match."
+  }
+
+  assert {
+    condition = flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [
+        for c in s.condition : c.values
+        if c.variable == "token.actions.githubusercontent.com:aud"
+      ]
+    ]) == ["sts.amazonaws.com"]
+    error_message = "The audience must stay sts.amazonaws.com."
+  }
+
+  assert {
+    condition = length(data.aws_iam_policy_document.assume_role.statement) == 1 && toset(flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [for c in s.condition : c.variable]
+      ])) == toset([
+      "token.actions.githubusercontent.com:aud",
+      "token.actions.githubusercontent.com:sub",
+    ])
+    error_message = "The trust policy must stay one statement whose only conditions are aud and sub."
+  }
+}
+
+run "rejects_a_wildcard_environment" {
+  command = plan
+  module {
+    source = "./modules/github_oidc"
+  }
+  variables {
+    deploy_environment = "prod*"
+  }
+  expect_failures = [var.deploy_environment]
+}
+
+run "rejects_an_empty_environment" {
+  command = plan
+  module {
+    source = "./modules/github_oidc"
+  }
+  variables {
+    deploy_environment = ""
+  }
+  expect_failures = [var.deploy_environment]
+}
+
+# The value is the environment's name, not a subject: a ':' only gets in by
+# pasting part of one, as here.
+run "rejects_an_environment_containing_a_colon" {
+  command = plan
+  module {
+    source = "./modules/github_oidc"
+  }
+  variables {
+    deploy_environment = "environment:production"
+  }
+  expect_failures = [var.deploy_environment]
 }

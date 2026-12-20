@@ -1,8 +1,10 @@
 # Internet-facing Application Load Balancer.
 #   :80  → permanent redirect to :443
-#   :443 → default forward to web target group
-#          host == api_host OR path /api*,/v1*,/internal*,/healthz,/readyz,/metrics
-#               → api target group
+#   :443 → host in redirect_hosts → permanent redirect to redirect_target_host
+#          host == api_host → api target group
+#          path /api*,/v1*,/internal*,/healthz,/readyz,/metrics on any host
+#               → api target group (only while api_paths_on_all_hosts)
+#          anything else → web target group
 # Target groups use target_type "ip" (Fargate awsvpc) with health checks against
 # the app readiness endpoints so unhealthy tasks never receive traffic.
 
@@ -114,6 +116,36 @@ resource "aws_lb_listener" "https" {
   }
 }
 
+# Alias hosts (e.g. www.uptimeflow.in) → permanent redirect to the canonical
+# web host, path and query kept. Priority 5 puts it ahead of every other rule,
+# so an alias host never reaches the API or the web app (which treats hosts it
+# does not know as custom status-page domains). Created only when
+# redirect_hosts is not empty.
+resource "aws_lb_listener_rule" "redirect_hosts" {
+  count = length(var.redirect_hosts) > 0 ? 1 : 0
+
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 5
+
+  action {
+    type = "redirect"
+    redirect {
+      host        = var.redirect_target_host
+      port        = "443"
+      protocol    = "HTTPS"
+      path        = "/#{path}"
+      query       = "#{query}"
+      status_code = "HTTP_301"
+    }
+  }
+
+  condition {
+    host_header {
+      values = var.redirect_hosts
+    }
+  }
+}
+
 # API by hostname (e.g. api.uptimeflow.in).
 resource "aws_lb_listener_rule" "api_host" {
   listener_arn = aws_lb_listener.https.arn
@@ -131,13 +163,19 @@ resource "aws_lb_listener_rule" "api_host" {
   }
 }
 
-# API by path (single-host deployments where web + api share a domain).
+# API by path on every host (single-host deployments where web + api share a
+# domain; staging also serves these paths on its web host). Turned off with
+# api_paths_on_all_hosts = false where the web app has its own host, so that
+# host never serves API responses or the API's HSTS header, whose
+# includeSubDomains would then cover every subdomain of an apex web host.
 #
 # An ALB rule allows at most 5 condition values in total, and AWS only
 # enforces that when the rule is created, so plan can't catch it. The API
 # paths are therefore split across two rules. Keep each rule at 5 values or
 # fewer; tests/alb_listener_rules.tftest.hcl checks this.
 resource "aws_lb_listener_rule" "api_path" {
+  count = var.api_paths_on_all_hosts ? 1 : 0
+
   listener_arn = aws_lb_listener.https.arn
   priority     = 20
 
@@ -155,6 +193,8 @@ resource "aws_lb_listener_rule" "api_path" {
 
 # API health and metrics endpoints on the shared domain.
 resource "aws_lb_listener_rule" "api_probe_paths" {
+  count = var.api_paths_on_all_hosts ? 1 : 0
+
   listener_arn = aws_lb_listener.https.arn
   priority     = 21
 
@@ -168,4 +208,19 @@ resource "aws_lb_listener_rule" "api_probe_paths" {
       values = ["/healthz", "/readyz", "/metrics"]
     }
   }
+}
+
+# api_path and api_probe_paths gained `count` with api_paths_on_all_hosts.
+# States written before that (staging) hold them without an index. Terraform
+# moves such an object to [0] on its own when count is added; these blocks
+# write that rename down so it does not depend on the inference. Keep them
+# while any such state may still exist.
+moved {
+  from = aws_lb_listener_rule.api_path
+  to   = aws_lb_listener_rule.api_path[0]
+}
+
+moved {
+  from = aws_lb_listener_rule.api_probe_paths
+  to   = aws_lb_listener_rule.api_probe_paths[0]
 }
