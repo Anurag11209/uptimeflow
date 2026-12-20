@@ -1,6 +1,5 @@
 locals {
   mail_from_domain = "mail.${var.domain_name}"
-  manage_dns       = var.route53_zone_id != ""
 }
 
 # ---------------------------------------------------------------------------
@@ -70,20 +69,24 @@ resource "aws_sesv2_configuration_set_event_destination" "cloudwatch" {
 }
 
 # ---------------------------------------------------------------------------
-# DNS records (only when a Route53 zone is supplied)
+# DNS records (only with manage_dns)
 # ---------------------------------------------------------------------------
+# Easy DKIM always issues exactly three tokens. Counting them, rather than
+# keying on the tokens themselves, lets the plan that creates the identity also
+# create its records: the tokens are unknown until apply, and for_each cannot
+# take unknown keys.
 resource "aws_route53_record" "dkim" {
-  for_each = local.manage_dns ? toset(aws_ses_domain_dkim.this.dkim_tokens) : toset([])
+  count = var.manage_dns ? 3 : 0
 
   zone_id = var.route53_zone_id
-  name    = "${each.value}._domainkey.${var.domain_name}"
+  name    = "${aws_ses_domain_dkim.this.dkim_tokens[count.index]}._domainkey.${var.domain_name}"
   type    = "CNAME"
   ttl     = 600
-  records = ["${each.value}.dkim.amazonses.com"]
+  records = ["${aws_ses_domain_dkim.this.dkim_tokens[count.index]}.dkim.amazonses.com"]
 }
 
 resource "aws_route53_record" "mail_from_mx" {
-  count = local.manage_dns ? 1 : 0
+  count = var.manage_dns ? 1 : 0
 
   zone_id = var.route53_zone_id
   name    = local.mail_from_domain
@@ -93,7 +96,7 @@ resource "aws_route53_record" "mail_from_mx" {
 }
 
 resource "aws_route53_record" "mail_from_spf" {
-  count = local.manage_dns ? 1 : 0
+  count = var.manage_dns ? 1 : 0
 
   zone_id = var.route53_zone_id
   name    = local.mail_from_domain

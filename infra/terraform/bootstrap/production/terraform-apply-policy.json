@@ -1,0 +1,408 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "TfStateList",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::__NAME_PREFIX__-tfstate-__ACCOUNT_ID__-__REGION__"
+    },
+    {
+      "Sid": "TfState",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::__NAME_PREFIX__-tfstate-__ACCOUNT_ID__-__REGION__/production/terraform.tfstate"
+    },
+    {
+      "Sid": "TfLock",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::__NAME_PREFIX__-tfstate-__ACCOUNT_ID__-__REGION__/production/terraform.tfstate.tflock"
+    },
+    {
+      "Sid": "PlanReads",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:Describe*",
+        "elasticloadbalancing:Describe*",
+        "ecs:Describe*",
+        "ecs:List*",
+        "ecr:DescribeRepositories",
+        "ecr:GetLifecyclePolicy",
+        "ecr:ListTagsForResource",
+        "rds:Describe*",
+        "rds:List*",
+        "elasticache:Describe*",
+        "elasticache:List*",
+        "secretsmanager:ListSecrets",
+        "ses:GetIdentity*",
+        "ses:GetConfigurationSet*",
+        "ses:ListTagsForResource",
+        "sns:GetTopicAttributes",
+        "sns:GetSubscriptionAttributes",
+        "sns:ListSubscriptionsByTopic",
+        "sns:ListTagsForResource",
+        "cloudwatch:DescribeAlarms",
+        "cloudwatch:GetDashboard",
+        "cloudwatch:ListTagsForResource",
+        "logs:DescribeLogGroups",
+        "logs:ListTags*",
+        "application-autoscaling:Describe*",
+        "application-autoscaling:List*",
+        "route53:GetHostedZone",
+        "route53:GetChange",
+        "route53:ListResourceRecordSets",
+        "route53:ListTagsForResource",
+        "route53:GetDNSSEC",
+        "cloudtrail:DescribeTrails",
+        "cloudtrail:GetTrail",
+        "cloudtrail:GetTrailStatus",
+        "cloudtrail:GetEventSelectors",
+        "cloudtrail:GetInsightSelectors",
+        "cloudtrail:ListTags"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "__REGION__"
+        }
+      }
+    },
+    {
+      "Sid": "RegionalWrites",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:CreateVpc",
+        "ec2:ModifyVpcAttribute",
+        "ec2:CreateSubnet",
+        "ec2:ModifySubnetAttribute",
+        "ec2:CreateInternetGateway",
+        "ec2:AttachInternetGateway",
+        "ec2:AllocateAddress",
+        "ec2:CreateNatGateway",
+        "ec2:CreateRouteTable",
+        "ec2:CreateRoute",
+        "ec2:AssociateRouteTable",
+        "ec2:CreateSecurityGroup",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:AuthorizeSecurityGroupEgress",
+        "ec2:RevokeSecurityGroupEgress",
+        "ec2:CreateTags",
+        "ecs:RegisterTaskDefinition",
+        "ecs:DeregisterTaskDefinition",
+        "ses:VerifyDomainIdentity",
+        "ses:VerifyDomainDkim",
+        "ses:SetIdentityMailFromDomain",
+        "application-autoscaling:RegisterScalableTarget",
+        "application-autoscaling:PutScalingPolicy",
+        "application-autoscaling:TagResource"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "__REGION__"
+        }
+      }
+    },
+    {
+      "Sid": "SgForVpc",
+      "Effect": "Allow",
+      "Action": "ec2:GetSecurityGroupsForVpc",
+      "Resource": "arn:aws:ec2:__REGION__:__ACCOUNT_ID__:vpc/*"
+    },
+    {
+      "Sid": "LoadBalancer",
+      "Effect": "Allow",
+      "Action": [
+        "elasticloadbalancing:CreateLoadBalancer",
+        "elasticloadbalancing:ModifyLoadBalancerAttributes",
+        "elasticloadbalancing:CreateTargetGroup",
+        "elasticloadbalancing:ModifyTargetGroupAttributes",
+        "elasticloadbalancing:CreateListener",
+        "elasticloadbalancing:CreateRule",
+        "elasticloadbalancing:AddTags"
+      ],
+      "Resource": [
+        "arn:aws:elasticloadbalancing:__REGION__:__ACCOUNT_ID__:*/app/__NAME_PREFIX__-alb/*",
+        "arn:aws:elasticloadbalancing:__REGION__:__ACCOUNT_ID__:targetgroup/__NAME_PREFIX__-*/*"
+      ]
+    },
+    {
+      "Sid": "EcsCluster",
+      "Effect": "Allow",
+      "Action": [
+        "ecs:CreateCluster",
+        "ecs:PutClusterCapacityProviders",
+        "ecs:CreateService",
+        "ecs:UpdateService",
+        "ecs:TagResource"
+      ],
+      "Resource": [
+        "arn:aws:ecs:__REGION__:__ACCOUNT_ID__:cluster/__NAME_PREFIX__",
+        "arn:aws:ecs:__REGION__:__ACCOUNT_ID__:service/__NAME_PREFIX__/*",
+        "arn:aws:ecs:__REGION__:__ACCOUNT_ID__:task-definition/__NAME_PREFIX__-*:*"
+      ]
+    },
+    {
+      "Sid": "Ecr",
+      "Effect": "Allow",
+      "Action": ["ecr:CreateRepository", "ecr:PutLifecyclePolicy", "ecr:TagResource"],
+      "Resource": "arn:aws:ecr:__REGION__:__ACCOUNT_ID__:repository/__NAME_PREFIX__-*"
+    },
+    {
+      "Sid": "Postgres",
+      "Effect": "Allow",
+      "Action": [
+        "rds:CreateDBInstance",
+        "rds:CreateDBSubnetGroup",
+        "rds:CreateDBParameterGroup",
+        "rds:ModifyDBParameterGroup",
+        "rds:AddTagsToResource"
+      ],
+      "Resource": [
+        "arn:aws:rds:__REGION__:__ACCOUNT_ID__:*:__NAME_PREFIX__-postgres*",
+        "arn:aws:rds:__REGION__:__ACCOUNT_ID__:og:default:postgres-16"
+      ]
+    },
+    {
+      "Sid": "Redis",
+      "Effect": "Allow",
+      "Action": [
+        "elasticache:CreateReplicationGroup",
+        "elasticache:CreateCacheCluster",
+        "elasticache:CreateCacheSubnetGroup",
+        "elasticache:CreateCacheParameterGroup",
+        "elasticache:ModifyCacheParameterGroup",
+        "elasticache:AddTagsToResource"
+      ],
+      "Resource": "arn:aws:elasticache:__REGION__:__ACCOUNT_ID__:*:__NAME_PREFIX__-redis*"
+    },
+    {
+      "Sid": "Secrets",
+      "Effect": "Allow",
+      "Action": [
+        "secretsmanager:CreateSecret",
+        "secretsmanager:PutSecretValue",
+        "secretsmanager:TagResource",
+        "secretsmanager:DescribeSecret",
+        "secretsmanager:GetResourcePolicy",
+        "secretsmanager:GetSecretValue"
+      ],
+      "Resource": "arn:aws:secretsmanager:__REGION__:__ACCOUNT_ID__:secret:__NAME_PREFIX__/*"
+    },
+    {
+      "Sid": "Buckets",
+      "Effect": "Allow",
+      "Action": [
+        "s3:CreateBucket",
+        "s3:PutBucketTagging",
+        "s3:PutBucketPolicy",
+        "s3:PutBucketVersioning",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutBucketOwnershipControls",
+        "s3:PutLifecycleConfiguration",
+        "s3:GetBucket*",
+        "s3:GetEncryptionConfiguration",
+        "s3:GetLifecycleConfiguration",
+        "s3:GetReplicationConfiguration",
+        "s3:GetAccelerateConfiguration",
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::__NAME_PREFIX__-alb-logs",
+        "arn:aws:s3:::__NAME_PREFIX__-audit-logs",
+        "arn:aws:s3:::__NAME_PREFIX__-cloudtrail"
+      ]
+    },
+    {
+      "Sid": "SesConfigSet",
+      "Effect": "Allow",
+      "Action": [
+        "ses:CreateConfigurationSet",
+        "ses:CreateConfigurationSetEventDestination",
+        "ses:TagResource"
+      ],
+      "Resource": "arn:aws:ses:__REGION__:__ACCOUNT_ID__:configuration-set/__NAME_PREFIX__-emails"
+    },
+    {
+      "Sid": "AlarmsTopic",
+      "Effect": "Allow",
+      "Action": ["sns:CreateTopic", "sns:SetTopicAttributes", "sns:TagResource", "sns:Subscribe"],
+      "Resource": "arn:aws:sns:__REGION__:__ACCOUNT_ID__:__NAME_PREFIX__-alarms"
+    },
+    {
+      "Sid": "Alarms",
+      "Effect": "Allow",
+      "Action": ["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"],
+      "Resource": "arn:aws:cloudwatch:__REGION__:__ACCOUNT_ID__:alarm:__NAME_PREFIX__-*"
+    },
+    {
+      "Sid": "ScalingAlarms",
+      "Effect": "Allow",
+      "Action": ["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms"],
+      "Resource": "arn:aws:cloudwatch:__REGION__:__ACCOUNT_ID__:alarm:TargetTracking-service/__NAME_PREFIX__/*"
+    },
+    {
+      "Sid": "Dashboard",
+      "Effect": "Allow",
+      "Action": "cloudwatch:PutDashboard",
+      "Resource": "arn:aws:cloudwatch::__ACCOUNT_ID__:dashboard/__NAME_PREFIX__"
+    },
+    {
+      "Sid": "LogGroups",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:TagResource", "logs:TagLogGroup"],
+      "Resource": "arn:aws:logs:__REGION__:__ACCOUNT_ID__:log-group:/ecs/__NAME_PREFIX__/*"
+    },
+    {
+      "Sid": "HostedZoneCreate",
+      "Effect": "Allow",
+      "Action": "route53:CreateHostedZone",
+      "Resource": "*"
+    },
+    {
+      "Sid": "HostedZoneRecords",
+      "Effect": "Allow",
+      "Action": ["route53:ChangeResourceRecordSets", "route53:ChangeTagsForResource"],
+      "Resource": "arn:aws:route53:::hostedzone/*"
+    },
+    {
+      "Sid": "Trail",
+      "Effect": "Allow",
+      "Action": [
+        "cloudtrail:CreateTrail",
+        "cloudtrail:UpdateTrail",
+        "cloudtrail:StartLogging",
+        "cloudtrail:AddTags"
+      ],
+      "Resource": "arn:aws:cloudtrail:__REGION__:__ACCOUNT_ID__:trail/__NAME_PREFIX__-trail"
+    },
+    {
+      "Sid": "StackRolesRead",
+      "Effect": "Allow",
+      "Action": [
+        "iam:TagRole",
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListInstanceProfilesForRole"
+      ],
+      "Resource": "arn:aws:iam::__ACCOUNT_ID__:role/__NAME_PREFIX__-*"
+    },
+    {
+      "Sid": "StackRolesWrite",
+      "Effect": "Allow",
+      "Action": ["iam:CreateRole", "iam:PutRolePolicy"],
+      "Resource": "arn:aws:iam::__ACCOUNT_ID__:role/__NAME_PREFIX__-*",
+      "Condition": {
+        "StringEquals": {
+          "iam:PermissionsBoundary": "arn:aws:iam::__ACCOUNT_ID__:policy/__NAME_PREFIX__-workload-boundary"
+        }
+      }
+    },
+    {
+      "Sid": "AttachEcsExec",
+      "Effect": "Allow",
+      "Action": "iam:AttachRolePolicy",
+      "Resource": "arn:aws:iam::__ACCOUNT_ID__:role/__NAME_PREFIX__-ecs-execution",
+      "Condition": {
+        "ArnEquals": {
+          "iam:PolicyARN": "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+        },
+        "StringEquals": {
+          "iam:PermissionsBoundary": "arn:aws:iam::__ACCOUNT_ID__:policy/__NAME_PREFIX__-workload-boundary"
+        }
+      }
+    },
+    {
+      "Sid": "AttachRdsMon",
+      "Effect": "Allow",
+      "Action": "iam:AttachRolePolicy",
+      "Resource": "arn:aws:iam::__ACCOUNT_ID__:role/__NAME_PREFIX__-rds-monitoring",
+      "Condition": {
+        "ArnEquals": {
+          "iam:PolicyARN": "arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
+        },
+        "StringEquals": {
+          "iam:PermissionsBoundary": "arn:aws:iam::__ACCOUNT_ID__:policy/__NAME_PREFIX__-workload-boundary"
+        }
+      }
+    },
+    {
+      "Sid": "PassEcsRoles",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": [
+        "arn:aws:iam::__ACCOUNT_ID__:role/__NAME_PREFIX__-ecs-execution",
+        "arn:aws:iam::__ACCOUNT_ID__:role/__NAME_PREFIX__-api-task",
+        "arn:aws:iam::__ACCOUNT_ID__:role/__NAME_PREFIX__-web-task",
+        "arn:aws:iam::__ACCOUNT_ID__:role/__NAME_PREFIX__-worker-task"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "ecs-tasks.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "PassRdsMon",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::__ACCOUNT_ID__:role/__NAME_PREFIX__-rds-monitoring",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": ["monitoring.rds.amazonaws.com", "rds.amazonaws.com"]
+        }
+      }
+    },
+    {
+      "Sid": "ServiceLinkedRoles",
+      "Effect": "Allow",
+      "Action": "iam:CreateServiceLinkedRole",
+      "Resource": "arn:aws:iam::__ACCOUNT_ID__:role/aws-service-role/*",
+      "Condition": {
+        "StringEquals": {
+          "iam:AWSServiceName": [
+            "elasticloadbalancing.amazonaws.com",
+            "ecs.amazonaws.com",
+            "rds.amazonaws.com",
+            "elasticache.amazonaws.com",
+            "ecs.application-autoscaling.amazonaws.com"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "GitHubOidc",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateOpenIDConnectProvider",
+        "iam:GetOpenIDConnectProvider",
+        "iam:TagOpenIDConnectProvider"
+      ],
+      "Resource": "arn:aws:iam::__ACCOUNT_ID__:oidc-provider/token.actions.githubusercontent.com"
+    },
+    {
+      "Sid": "DenyNoBoundary",
+      "Effect": "Deny",
+      "Action": ["iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy"],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "iam:PermissionsBoundary": "arn:aws:iam::__ACCOUNT_ID__:policy/__NAME_PREFIX__-workload-boundary"
+        }
+      }
+    },
+    {
+      "Sid": "DenyBoundaryChanges",
+      "Effect": "Deny",
+      "Action": ["iam:*RolePermissionsBoundary", "iam:*PolicyVersion", "iam:DeletePolicy"],
+      "Resource": [
+        "arn:aws:iam::__ACCOUNT_ID__:role/*",
+        "arn:aws:iam::__ACCOUNT_ID__:policy/__NAME_PREFIX__-workload-boundary"
+      ]
+    }
+  ]
+}

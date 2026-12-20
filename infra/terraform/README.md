@@ -45,6 +45,8 @@ and `production` via `environments/*.tfvars`.
 | `ecs` | Cluster (Container Insights), task defs, services, autoscaling, IAM, log groups |
 | `observability` | SNS alarm topic, CloudWatch alarms (ALB/ECS/RDS/Redis), dashboard |
 | `github_oidc` | GitHub Actions OIDC provider + least-privilege deploy role |
+| `dns` | Route 53 zone with ALB aliases and copied records (`manage_route53_zone`, off by default) |
+| `audit_trail` | Multi-region CloudTrail into a private, versioned bucket (`enable_cloudtrail`, off by default) |
 
 ## Tests
 
@@ -90,10 +92,11 @@ terraform init \
 terraform plan  -var-file=environments/staging.tfvars -out=staging.tfplan
 terraform apply staging.tfplan
 
-# Production uses the same bucket with its own key. Re-run init with
-# -reconfigure when switching environments in one working copy.
+# Production lives in its own AWS account with its own state bucket; see
+# "Production" below. Re-run init with -reconfigure when switching
+# environments in one working copy.
 terraform init -reconfigure \
-  -backend-config="bucket=uptimeflow-tfstate" \
+  -backend-config="bucket=uptimeflow-production-tfstate-<account-id>-us-east-1" \
   -backend-config="key=production/terraform.tfstate" \
   -backend-config="region=us-east-1"
 terraform plan  -var-file=environments/production.tfvars -out=production.tfplan
@@ -187,21 +190,117 @@ does a webhook secret that is not a Stripe `whsec_…` signing secret.
 
 - Point `web_domain`/`api_domain` at `alb_dns_name` (CNAME, or Route53 alias via
   `alb_zone_id`).
-- Publish the SES DKIM records: if `route53_zone_id` is set they're created
-  automatically; otherwise publish the `ses_dkim_tokens` output as CNAMEs and
-  request production SES access (exit the sandbox).
+- Publish the SES DKIM records: if `route53_zone_id` is set, or
+  `manage_route53_zone` is on, they're created automatically; otherwise publish
+  the `ses_dkim_tokens` output as CNAMEs. Then request production SES access
+  (exit the sandbox).
+- `manage_route53_zone = true` creates a Route 53 zone for `domain_name` with
+  alias records for `web_domain`, `api_domain` and `web_redirect_hosts`, the
+  SES records, and every record in `dns_records`. The zone answers nothing
+  until the registrar delegates to it (`route53_name_servers`).
 
 ### Wire CI/CD
 
-Set repo **secret** `AWS_DEPLOY_ROLE_ARN` = `terraform output
+Staging: set repo **secret** `AWS_DEPLOY_ROLE_ARN` = `terraform output
 github_actions_deploy_role_arn`, and the **variables** listed in
 `.github/workflows/ci.yml` (`DEPLOY_ENABLED`, `AWS_REGION`, `ECS_CLUSTER`,
 `ECS_SUBNETS`, `ECS_SECURITY_GROUP`, `NEXT_PUBLIC_API_URL`). On push to `main`,
 CI builds images → pushes to ECR → runs the migration task → rolls the services.
 
+Production is never deployed by a push. See "Production" below.
+
 ## Cost levers
 
 `environments/dev.tfvars` uses a shared NAT, micro instances, single nodes, and
-short retention. Production uses 3 AZs, NAT per AZ, Multi-AZ RDS/Redis, deletion
-protection, and longer retention. Tune instance classes and `*_min/max_count`
-to your load. See `docs/disaster-recovery.md` for backup/restore.
+short retention. Production uses 2 AZs with a NAT gateway in each, Multi-AZ
+RDS/Redis, deletion protection, longer retention and an account CloudTrail, on
+staging's instance and task sizes. Tune instance classes and
+`*_min/max_count` to your load (`single_nat_gateway = true` saves one NAT
+gateway and its address, at the cost of outbound checks during an AZ outage).
+See `docs/disaster-recovery.md` for backup/restore.
+
+## Production
+
+Production runs in its own AWS account in the organization, never in
+staging's (357768534604). Its Terraform state, IAM roles, GitHub OIDC trust,
+SES identity and DNS zone are all separate from staging's.
+
+### Access
+
+Three IAM Identity Center permission sets, assigned on the production account
+only. Their inline policies are in `bootstrap/production/` with the
+`__ACCOUNT_ID__`, `__REGION__` and `__NAME_PREFIX__` placeholders of the
+boundary file (`uptimeflow-production`, `us-east-1`):
+
+| Permission set | Policies | For |
+|---|---|---|
+| Observe | `ViewOnlyAccess` + `observe-policy.json` | reading state of the running system: app logs, alarms, target health, SES account status. No secret values. |
+| Bootstrap (1 h) | `bootstrap-policy.json` | the steps below that come before Terraform, and SES's production-access request |
+| Terraform apply (2 h) | `terraform-apply-policy.json` | `terraform plan` and `apply`. It can only create IAM roles that carry the workload boundary, and cannot change the boundary. |
+
+`guardrails-scp.json` is a service control policy for the production account:
+it denies every region but us-east-1 (global services excepted), leaving the
+organization, stopping or deleting CloudTrail, and creating IAM users or access
+keys. Attach it to the production account, not to the organization root.
+SCPs never apply to the management account, so staging is unaffected.
+
+### Bootstrap (once)
+
+With the Bootstrap permission set:
+
+1. State bucket `uptimeflow-production-tfstate-<account-id>-us-east-1`: create
+   it, then turn on versioning, default encryption, the public access block and
+   `BucketOwnerEnforced` ownership.
+2. The workload boundary, from `bootstrap/workload-permissions-boundary.json`
+   (see "IAM permissions boundary" above), named
+   `uptimeflow-production-workload-boundary`.
+3. An ACM certificate for `uptimeflow.in`, `www.uptimeflow.in` and
+   `api.uptimeflow.in` (RSA 2048, DNS validation). Publish its validation
+   CNAMEs where the domain's DNS is served at the time: at GoDaddy before the
+   cutover, and also in `dns_records` so the Route 53 zone keeps them for
+   renewals.
+
+Put the account id, the boundary ARN and the certificate ARN in
+`environments/production.tfvars`, then plan and apply with the Terraform apply
+permission set (see Deploy above).
+
+### DNS cutover
+
+GoDaddy stays the registrar. The apex needs an alias record, which GoDaddy's
+DNS cannot serve, so the domain's DNS moves to the Route 53 zone Terraform
+creates. `dns_records` carries every record of the GoDaddy zone that Terraform
+does not create itself: mail, staging's hosts and their certificate and DKIM
+records, and certificate validation.
+
+1. Compare the zone with GoDaddy's, record by record, by querying the
+   `route53_name_servers` directly.
+2. At GoDaddy, set the domain's name servers to the four `route53_name_servers`.
+   The .in registry gives NS records a TTL of 900 s; resolvers can keep using
+   the old ones that long.
+3. Roll back by setting GoDaddy's name servers back to `ns31.domaincontrol.com`
+   and `ns32.domaincontrol.com`; GoDaddy keeps the old zone.
+
+### SES
+
+Terraform creates the `uptimeflow.in` identity in the production account with
+Easy DKIM and the `mail.uptimeflow.in` MAIL FROM domain. Before the cutover,
+publish the three `<token>._domainkey` CNAMEs (output `ses_dkim_tokens`) at
+GoDaddy too, so the identity verifies. A new account's SES starts in the
+sandbox: it only sends to verified addresses until AWS grants production
+access (`aws sesv2 put-account-details`, in us-east-1).
+
+### GitHub environment and deploys
+
+`.github/workflows/deploy-production.yml` deploys one commit of `main` to
+production when dispatched with its full SHA, after the commit's `ci.yml` push
+run has passed. The `production` environment holds:
+
+- required reviewers, with administrators unable to bypass them, and
+  deployments from `main` only;
+- secret `PROD_AWS_DEPLOY_ROLE_ARN` = `terraform output
+  github_actions_deploy_role_arn`. With `github_deploy_environment =
+  "production"` that role trusts only jobs of this environment;
+- the `PROD_*` variables listed at the top of the workflow.
+
+Roll back by dispatching the workflow with the previously deployed SHA: its
+images are still in ECR, and the run reuses them.

@@ -87,6 +87,13 @@
       "Condition": {"ArnEquals": {"ecs:cluster": "arn:aws:ecs:__REGION__:__ACCOUNT_ID__:cluster/__NAME_PREFIX__"}}
     },
     {
+      "Sid": "VerifyTargetHealth",
+      "Effect": "Allow",
+      "Action": "elasticloadbalancing:DescribeTargetHealth",
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:RequestedRegion": "__REGION__"}}
+    },
+    {
       "Sid": "PassStackTaskRolesToEcs",
       "Effect": "Allow",
       "Action": "iam:PassRole",

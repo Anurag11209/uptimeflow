@@ -156,6 +156,20 @@ data "aws_iam_policy_document" "deploy" {
     }
   }
 
+  # An environment-scoped role (production) also reads target health: its
+  # deploy checks that every new task is a healthy load balancer target before
+  # it reports success. ELB Describe* actions take no resource-level
+  # permissions. The branch-scoped role (staging) keeps its policy unchanged.
+  dynamic "statement" {
+    for_each = var.deploy_environment == null ? [] : [1]
+    content {
+      sid       = "VerifyTargetHealth"
+      effect    = "Allow"
+      actions   = ["elasticloadbalancing:DescribeTargetHealth"]
+      resources = ["*"]
+    }
+  }
+
   # Allow CI to hand the execution/task roles to ECS when registering task
   # definitions, but only to the ECS tasks service.
   statement {

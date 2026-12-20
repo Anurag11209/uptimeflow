@@ -23,19 +23,26 @@ resource "aws_ecs_task_definition" "api" {
       containerPort = var.api_port
       protocol      = "tcp"
     }]
-    environment = [
-      { name = "NODE_ENV", value = "production" },
-      { name = "LOG_LEVEL", value = var.log_level },
-      { name = "API_PORT", value = tostring(var.api_port) },
-      { name = "BETTER_AUTH_URL", value = var.better_auth_url },
-      { name = "WEB_URL", value = var.web_url },
-      { name = "CORS_ORIGINS", value = var.cors_origins },
-      { name = "TRUSTED_PROXY_HOPS", value = tostring(var.trusted_proxy_hops) },
-      { name = "EMAIL_PROVIDER", value = "ses" },
-      { name = "EMAIL_FROM", value = var.email_from },
-      { name = "AWS_REGION", value = var.ses_region },
-      { name = "OTEL_SERVICE_NAME", value = "uptimeflow-api" },
-    ]
+    environment = concat(
+      [
+        { name = "NODE_ENV", value = "production" },
+        { name = "LOG_LEVEL", value = var.log_level },
+        { name = "API_PORT", value = tostring(var.api_port) },
+        { name = "BETTER_AUTH_URL", value = var.better_auth_url },
+        { name = "WEB_URL", value = var.web_url },
+        { name = "CORS_ORIGINS", value = var.cors_origins },
+        { name = "TRUSTED_PROXY_HOPS", value = tostring(var.trusted_proxy_hops) },
+        { name = "EMAIL_PROVIDER", value = "ses" },
+        { name = "EMAIL_FROM", value = var.email_from },
+        { name = "AWS_REGION", value = var.ses_region },
+        { name = "OTEL_SERVICE_NAME", value = "uptimeflow-api" },
+      ],
+      # Set only when configured, so an environment without it (staging)
+      # registers exactly the task definition it did before.
+      var.custom_domain_cname_target == "" ? [] : [
+        { name = "CUSTOM_DOMAIN_CNAME_TARGET", value = var.custom_domain_cname_target },
+      ],
+    )
     secrets          = local.api_secrets
     logConfiguration = local.log_config["api"]
     healthCheck = {

@@ -44,7 +44,8 @@ module "ses" {
 
   name_prefix     = local.name_prefix
   domain_name     = var.domain_name
-  route53_zone_id = var.route53_zone_id
+  manage_dns      = var.manage_route53_zone || var.route53_zone_id != ""
+  route53_zone_id = var.manage_route53_zone ? module.dns[0].zone_id : var.route53_zone_id
 }
 
 module "secrets" {
@@ -139,10 +140,12 @@ module "ecs" {
   log_level          = var.log_level
   trusted_proxy_hops = var.trusted_proxy_hops
   email_from         = var.email_from
-  ses_region         = var.aws_region
-  ses_identity_arn   = module.ses.domain_identity_arn
-  audit_logs_bucket  = module.s3.audit_logs_bucket_id
-  audit_logs_arn     = module.s3.audit_logs_bucket_arn
+
+  custom_domain_cname_target = var.custom_domain_cname_target
+  ses_region                 = var.aws_region
+  ses_identity_arn           = module.ses.domain_identity_arn
+  audit_logs_bucket          = module.s3.audit_logs_bucket_id
+  audit_logs_arn             = module.s3.audit_logs_bucket_arn
 
   # Ports + sizing.
   api_port           = var.api_port
@@ -199,4 +202,27 @@ module "github_oidc" {
   ecs_cluster_arn          = module.ecs.cluster_arn
   ecs_service_arns         = module.ecs.service_arns_list
   task_role_arns           = module.ecs.passable_role_arns
+}
+
+# Public hosted zone for the whole domain (production). Staging's DNS stays
+# with the registrar's DNS host; its records are carried in dns_records here.
+module "dns" {
+  source = "./modules/dns"
+  count  = var.manage_route53_zone ? 1 : 0
+
+  zone_name             = var.domain_name
+  comment               = "${local.name_prefix}: ${var.domain_name}, managed by Terraform (infra/terraform)"
+  ns_ttl                = var.dns_ns_ttl
+  alias_hosts           = distinct(concat([var.web_domain, var.api_domain], var.web_redirect_hosts))
+  alias_target_dns_name = module.alb.alb_dns_name
+  alias_target_zone_id  = module.alb.alb_zone_id
+  records               = var.dns_records
+}
+
+module "audit_trail" {
+  source = "./modules/audit_trail"
+  count  = var.enable_cloudtrail ? 1 : 0
+
+  name_prefix    = local.name_prefix
+  retention_days = var.cloudtrail_retention_days
 }

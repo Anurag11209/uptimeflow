@@ -91,6 +91,12 @@ variable "trusted_proxy_hops" {
   }
 }
 
+variable "custom_domain_cname_target" {
+  description = "API CUSTOM_DOMAIN_CNAME_TARGET: the host the dashboard tells customers to CNAME a custom status-page domain to. Empty leaves the variable unset, so the API uses its built-in default."
+  type        = string
+  default     = ""
+}
+
 variable "email_from" {
   type = string
 }
