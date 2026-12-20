@@ -145,7 +145,7 @@ test("the shared monitor form still submits normally once hydrated", async ({ pa
   await page.waitForSelector("#name");
   await page.fill("#name", PROBE_NAME);
   await page.fill("#url", "https://probe.example.test/health");
-  await page.click('button[type="submit"]');
+  await page.locator("main form").getByRole("button", { name: "Create monitor" }).click();
   await page.waitForTimeout(2000);
 
   expect(
