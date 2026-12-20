@@ -101,6 +101,18 @@ variable "acm_certificate_arn" {
   default     = ""
 }
 
+variable "web_redirect_hosts" {
+  description = "Hostnames that get a permanent (301) redirect to https://<web_domain>, path and query kept, e.g. [\"www.uptimeflow.in\"]. acm_certificate_arn must cover them. Empty (the default) creates no redirect rule."
+  type        = list(string)
+  default     = []
+}
+
+variable "alb_api_paths_on_all_hosts" {
+  description = "Send the API paths (/api/*, /v1/*, /internal/*, /healthz, /readyz, /metrics) to the API on every host, not only api_domain. True (the default) keeps staging's routing. Set false when web_domain is its own host (production), so it never serves API responses or the API's HSTS header."
+  type        = bool
+  default     = true
+}
+
 # ── Application ports ─────────────────────────────────────────────────
 variable "api_port" {
   description = "Container port the API listens on."
@@ -371,4 +383,10 @@ variable "github_repo" {
   description = "GitHub repository name (OIDC trust)."
   type        = string
   default     = "uptimeflow"
+}
+
+variable "github_deploy_environment" {
+  description = "GitHub Actions environment whose jobs may assume the deploy role, e.g. \"production\". Null (the default) keeps the push-to-main subject that ci.yml's staging deploy uses. See modules/github_oidc."
+  type        = string
+  default     = null
 }

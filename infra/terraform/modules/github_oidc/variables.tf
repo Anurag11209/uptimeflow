@@ -19,13 +19,24 @@ variable "permissions_boundary_arn" {
 }
 
 variable "deploy_branch" {
-  description = "Branch whose push-triggered workflow runs may assume the deploy role (matched exactly against the OIDC sub claim)."
+  description = "Branch whose push-triggered workflow runs may assume the deploy role (matched exactly against the OIDC sub claim). Not used when deploy_environment is set."
   type        = string
   default     = "main"
 
   validation {
     condition     = can(regex("^[A-Za-z0-9._/-]+$", var.deploy_branch))
     error_message = "deploy_branch must be a literal branch name without wildcards."
+  }
+}
+
+variable "deploy_environment" {
+  description = "GitHub Actions environment whose jobs may assume the deploy role, e.g. \"production\". When set, the role trusts only the subject repo:<owner>/<repo>:environment:<name>, and deploy_branch is not used: the environment's deployment branch policy and required reviewers decide which runs can deploy. Null (the default) keeps the push-to-deploy_branch subject."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.deploy_environment == null || can(regex("^[A-Za-z0-9._-]{1,255}$", var.deploy_environment))
+    error_message = "deploy_environment must be null or a literal GitHub environment name (letters, digits, '.', '_' or '-'; at most 255 characters), without wildcards, spaces or ':'."
   }
 }
 

@@ -22,16 +22,35 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 ###############################################################################
-# Trust policy: only workflow runs triggered by a push to the release branch of
-# this repo may assume the deploy role.
+# Trust policy: exactly one OIDC subject may assume the deploy role.
 #
-# With GitHub's default subject template (no job `environment:`), a push to
-# main is "repo:<owner>/<repo>:ref:refs/heads/main". Other branches, tags
-# ("…:ref:refs/tags/<tag>") and pull requests ("…:pull_request") get different
-# subjects, so an exact StringEquals rejects them. Adding `environment:` to the
-# deploy jobs, or customizing the repo's OIDC subject template, changes the
-# subject and must be matched here.
+# With GitHub's default subject template, which this repo uses:
+#   - a job without `environment:` in a run triggered by a push to <branch>
+#     gets "repo:<owner>/<repo>:ref:refs/heads/<branch>";
+#   - a job that names an environment gets
+#     "repo:<owner>/<repo>:environment:<name>", whatever event or branch
+#     started the run.
+# Other branches, tags ("…:ref:refs/tags/<tag>") and pull requests
+# ("…:pull_request") get different subjects, so an exact StringEquals rejects
+# them.
+#
+# deploy_environment = null (the default; staging) trusts the push to
+# deploy_branch. deploy_environment = "<name>" (production) trusts only jobs
+# that name that environment, so its protection rules (required reviewers,
+# deployment branches) gate every run that can get these credentials.
+#
+# Customizing the repo's OIDC subject template, or anything that moves the
+# repo to GitHub's immutable subject format (such as renaming or transferring
+# it), changes the subject and must be matched here.
 ###############################################################################
+
+locals {
+  trusted_subject = (
+    var.deploy_environment == null
+    ? "repo:${var.github_owner}/${var.github_repo}:ref:refs/heads/${var.deploy_branch}"
+    : "repo:${var.github_owner}/${var.github_repo}:environment:${var.deploy_environment}"
+  )
+}
 
 data "aws_iam_policy_document" "assume_role" {
   statement {
@@ -53,7 +72,7 @@ data "aws_iam_policy_document" "assume_role" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_owner}/${var.github_repo}:ref:refs/heads/${var.deploy_branch}"]
+      values   = [local.trusted_subject]
     }
   }
 }

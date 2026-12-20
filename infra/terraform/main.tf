@@ -101,6 +101,11 @@ module "alb" {
   access_logs_bucket  = module.s3.alb_logs_bucket_id
   enable_access_logs  = var.alb_access_logs_enabled
   deletion_protection = var.enable_deletion_protection
+
+  # Host routing. The defaults keep staging's rules; see modules/alb/variables.tf.
+  api_paths_on_all_hosts = var.alb_api_paths_on_all_hosts
+  redirect_hosts         = var.web_redirect_hosts
+  redirect_target_host   = var.web_domain
 }
 
 module "ecs" {
@@ -189,6 +194,7 @@ module "github_oidc" {
   permissions_boundary_arn = var.iam_permissions_boundary_arn
   github_owner             = var.github_owner
   github_repo              = var.github_repo
+  deploy_environment       = var.github_deploy_environment
   ecr_repository_arns      = values(module.ecr.repository_arns)
   ecs_cluster_arn          = module.ecs.cluster_arn
   ecs_service_arns         = module.ecs.service_arns_list
