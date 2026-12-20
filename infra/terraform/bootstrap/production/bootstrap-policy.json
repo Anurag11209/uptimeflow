@@ -1,0 +1,54 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StateBucket",
+      "Effect": "Allow",
+      "Action": [
+        "s3:CreateBucket",
+        "s3:PutBucketVersioning",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutBucketOwnershipControls",
+        "s3:PutBucketPolicy",
+        "s3:PutBucketTagging",
+        "s3:GetBucket*",
+        "s3:GetEncryptionConfiguration",
+        "s3:ListBucket"
+      ],
+      "Resource": "arn:aws:s3:::__NAME_PREFIX__-tfstate-__ACCOUNT_ID__-__REGION__"
+    },
+    {
+      "Sid": "WorkloadBoundary",
+      "Effect": "Allow",
+      "Action": ["iam:CreatePolicy", "iam:GetPolicy", "iam:GetPolicyVersion", "iam:TagPolicy"],
+      "Resource": "arn:aws:iam::__ACCOUNT_ID__:policy/__NAME_PREFIX__-workload-boundary"
+    },
+    {
+      "Sid": "Certificate",
+      "Effect": "Allow",
+      "Action": [
+        "acm:RequestCertificate",
+        "acm:DescribeCertificate",
+        "acm:ListCertificates",
+        "acm:AddTagsToCertificate",
+        "acm:ListTagsForCertificate"
+      ],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:RequestedRegion": "__REGION__"}}
+    },
+    {
+      "Sid": "SesAccount",
+      "Effect": "Allow",
+      "Action": ["ses:GetAccount", "ses:PutAccountDetails", "ses:PutAccountSuppressionAttributes"],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:RequestedRegion": "__REGION__"}}
+    },
+    {
+      "Sid": "SesTestRecipient",
+      "Effect": "Allow",
+      "Action": ["ses:CreateEmailIdentity", "ses:GetEmailIdentity", "ses:DeleteEmailIdentity"],
+      "Resource": "arn:aws:ses:__REGION__:__ACCOUNT_ID__:identity/*@*"
+    }
+  ]
+}

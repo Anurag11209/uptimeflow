@@ -1,0 +1,48 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AppLogs",
+      "Effect": "Allow",
+      "Action": ["logs:GetLogEvents", "logs:FilterLogEvents", "logs:DescribeLogStreams", "logs:StartQuery"],
+      "Resource": "arn:aws:logs:__REGION__:__ACCOUNT_ID__:log-group:/ecs/__NAME_PREFIX__/*"
+    },
+    {
+      "Sid": "Diagnose",
+      "Effect": "Allow",
+      "Action": [
+        "logs:GetQueryResults",
+        "logs:StopQuery",
+        "ses:GetAccount",
+        "ses:GetEmailIdentity",
+        "ses:ListEmailIdentities",
+        "ses:GetSendQuota",
+        "ses:GetSendStatistics",
+        "ses:GetIdentityVerificationAttributes",
+        "ses:GetIdentityDkimAttributes",
+        "ses:GetIdentityMailFromDomainAttributes",
+        "ses:ListIdentities",
+        "cloudwatch:GetMetricData",
+        "cloudwatch:GetMetricStatistics",
+        "cloudwatch:DescribeAlarms",
+        "cloudwatch:DescribeAlarmHistory",
+        "elasticloadbalancing:DescribeTargetHealth",
+        "ecr:DescribeImages",
+        "ecr:DescribeImageScanFindings",
+        "cloudtrail:LookupEvents",
+        "cloudtrail:GetTrailStatus",
+        "route53:GetHostedZone",
+        "route53:ListResourceRecordSets",
+        "route53:GetChange",
+        "acm:DescribeCertificate",
+        "acm:ListCertificates",
+        "rds:DescribeDBInstances",
+        "rds:DescribeEvents",
+        "sns:ListSubscriptionsByTopic",
+        "sns:GetSubscriptionAttributes"
+      ],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:RequestedRegion": "__REGION__"}}
+    }
+  ]
+}

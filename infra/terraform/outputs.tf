@@ -72,3 +72,18 @@ output "alarm_topic_arn" {
   description = "SNS topic ARN for CloudWatch alarms."
   value       = module.observability.sns_topic_arn
 }
+
+output "route53_zone_id" {
+  description = "Hosted zone id of the managed zone (manage_route53_zone), else null."
+  value       = var.manage_route53_zone ? module.dns[0].zone_id : null
+}
+
+output "route53_name_servers" {
+  description = "Name servers to set at the registrar to delegate domain_name to the managed zone (manage_route53_zone), else null."
+  value       = var.manage_route53_zone ? module.dns[0].name_servers : null
+}
+
+output "cloudtrail_bucket" {
+  description = "Bucket the CloudTrail trail writes to (enable_cloudtrail), else null."
+  value       = var.enable_cloudtrail ? module.audit_trail[0].bucket : null
+}

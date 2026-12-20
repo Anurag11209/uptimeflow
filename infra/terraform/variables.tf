@@ -95,6 +95,39 @@ variable "route53_zone_id" {
   default     = ""
 }
 
+variable "manage_route53_zone" {
+  description = "Create a public Route 53 hosted zone for domain_name in this environment's account, holding A alias records to the load balancer for web_domain, api_domain and web_redirect_hosts, the SES DKIM and MAIL FROM records, and dns_records. It answers nothing until the registrar delegates the domain to its name servers (output route53_name_servers). False (the default) creates no zone. Not together with route53_zone_id."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !(var.manage_route53_zone && var.route53_zone_id != "")
+    error_message = "Set either manage_route53_zone or route53_zone_id, not both."
+  }
+}
+
+variable "dns_records" {
+  description = "Every other record set in the managed zone (manage_route53_zone), keyed by a stable id: name relative to domain_name (\"\" for the apex), type, ttl and values. Holds the records carried over from the previous DNS host. See modules/dns/variables.tf for the value formats."
+  type = map(object({
+    name    = string
+    type    = string
+    ttl     = number
+    records = list(string)
+  }))
+  default = {}
+
+  validation {
+    condition     = length(var.dns_records) == 0 || var.manage_route53_zone
+    error_message = "dns_records needs manage_route53_zone = true."
+  }
+}
+
+variable "dns_ns_ttl" {
+  description = "TTL of the managed zone's NS record (seconds). Keep it at or below the parent zone's delegation TTL (900 for .in) so a nameserver rollback takes effect quickly."
+  type        = number
+  default     = 900
+}
+
 variable "acm_certificate_arn" {
   description = "ARN of an existing ACM certificate covering web/api domains. Required for the HTTPS listener."
   type        = string
@@ -340,6 +373,17 @@ variable "log_level" {
   default     = "info"
 }
 
+variable "custom_domain_cname_target" {
+  description = "Host the dashboard tells customers to point a custom status-page domain at (API CUSTOM_DOMAIN_CNAME_TARGET). Empty (the default) leaves it unset, so the API uses its built-in default."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.custom_domain_cname_target == "" || can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$", var.custom_domain_cname_target))
+    error_message = "custom_domain_cname_target must be empty or a lowercase hostname."
+  }
+}
+
 variable "trusted_proxy_hops" {
   description = "Reverse proxies in front of the API that append to X-Forwarded-For. 1 = the load balancer alone. Raise to 2 only when a CDN (e.g. Cloudflare, proxied) sits in front of it AND the load balancer accepts traffic from that CDN only; otherwise a client that bypasses the CDN chooses its own address."
   type        = number
@@ -363,6 +407,18 @@ variable "alarm_email" {
   description = "Email subscribed to the CloudWatch alarm SNS topic. Empty to skip subscription."
   type        = string
   default     = ""
+}
+
+variable "enable_cloudtrail" {
+  description = "Create an account CloudTrail trail (management events from every region, log file validation) delivering to a dedicated private bucket, <name_prefix>-cloudtrail. False (the default) creates none."
+  type        = bool
+  default     = false
+}
+
+variable "cloudtrail_retention_days" {
+  description = "Days the trail's log files are kept."
+  type        = number
+  default     = 365
 }
 
 # ── Safety ────────────────────────────────────────────────────────────
