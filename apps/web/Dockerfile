@@ -13,6 +13,12 @@ ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 # middleware.ts, so an empty value makes the app's own host return 404.
 ARG NEXT_PUBLIC_APP_HOSTNAMES=
 ENV NEXT_PUBLIC_APP_HOSTNAMES=${NEXT_PUBLIC_APP_HOSTNAMES}
+# Public origin of the web app (e.g. https://uptimeflow.in): canonical and
+# Open Graph URLs of status pages, robots.txt's host, and the dashboard's links
+# to public status pages. Empty (the default) leaves those links relative and
+# the canonical URL out, which is what an image built without it always did.
+ARG NEXT_PUBLIC_APP_URL=
+ENV NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL}
 ENV NEXT_TELEMETRY_DISABLED=1
 
 # Copy manifests first for cache-friendly installs.

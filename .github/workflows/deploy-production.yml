@@ -1,0 +1,502 @@
+name: Deploy production
+
+# Production deploys happen only when someone dispatches this workflow, from
+# main, with the exact commit to release. Nothing else starts it: pushes to
+# main keep deploying staging through ci.yml, and never production.
+#
+# Order of gates:
+#   1. preflight, with no AWS credentials: the run was dispatched from main;
+#      the input is a full commit SHA that main contains; and ci.yml's push
+#      run for that SHA succeeded, which includes its staging deploy.
+#   2. release names the `production` environment. GitHub holds the job until
+#      one of the environment's required reviewers approves it. Only then can
+#      it request an OIDC token with the subject
+#      repo:<owner>/<repo>:environment:production, the only one the production
+#      deploy role trusts.
+#
+# Configuration lives only in the `production` environment, under names
+# staging does not use, so no repo-level (staging) value can stand in for a
+# missing production one:
+#   secret PROD_AWS_DEPLOY_ROLE_ARN        terraform output github_actions_deploy_role_arn
+#   var    PROD_AWS_ACCOUNT_ID             production account; checked before any change
+#   var    PROD_AWS_REGION                 us-east-1
+#   var    PROD_ECS_CLUSTER                uptimeflow-production (= terraform name_prefix)
+#   var    PROD_ECS_SUBNETS                private subnets, space-separated
+#   var    PROD_ECS_SECURITY_GROUP         worker security group (reaches RDS for the migration)
+#   var    PROD_NEXT_PUBLIC_API_URL        https://api.uptimeflow.in
+#   var    PROD_NEXT_PUBLIC_APP_HOSTNAMES  uptimeflow.in
+#   var    PROD_NEXT_PUBLIC_APP_URL        https://uptimeflow.in
+#   var    PROD_ALB_DNS_NAME               optional: send the smoke checks to this load
+#                                          balancer instead of public DNS (before the cutover)
+#
+# Each release builds the three images from that SHA, unless the tag is
+# already in ECR (the repositories are immutable, so a re-run or a rollback
+# reuses the exact images), pins every task definition to the image digest,
+# runs the database migrations as a one-off task, and rolls the services. It
+# reports success only when every service runs the new revision on the
+# expected digests, every new task is a healthy target, and the public hosts
+# answer as expected.
+#
+# Roll back by dispatching again with the previous SHA: its images are still
+# in ECR. Migrations only move forward, so a rollback runs the older code
+# against the newer schema, and every migration has to stay compatible with
+# the code released before it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full 40-character SHA of the commit on main to deploy"
+        required: true
+        type: string
+
+permissions: {}
+
+# One production release at a time; a second dispatch waits rather than
+# cancelling a release in flight.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Preflight (no AWS credentials)
+    if: github.repository == 'Anurag11209/uptimeflow'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.request.outputs.sha }}
+    steps:
+      - name: Check the request
+        id: request
+        env:
+          SHA: ${{ inputs.sha }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::Dispatch this workflow from main, not $REF."
+            exit 1
+          fi
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::sha must be a full 40-character lowercase commit SHA."
+            exit 1
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The commit is on main
+        env:
+          SHA: ${{ steps.request.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "${SHA}^{commit}" 2>/dev/null; then
+            echo "::error::$SHA is not a commit in this repository."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::$SHA is not on main."
+            exit 1
+          fi
+          git log -1 --format='Deploying %H%n  %s%n  committed %cI by %an' "$SHA"
+
+      - name: CI passed for the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.request.outputs.sha }}
+        run: |
+          set -euo pipefail
+          passed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${SHA}&event=push&branch=main&status=success&per_page=1" --jq '.total_count')
+          if [ "$passed" -lt 1 ]; then
+            echo "::error::ci.yml has no successful push run on main for $SHA (tests, image builds and the staging deploy). Deploy a commit whose CI run passed."
+            exit 1
+          fi
+          echo "ci.yml push run for $SHA: success"
+
+  release:
+    name: Build, migrate and deploy production
+    needs: preflight
+    if: github.repository == 'Anurag11209/uptimeflow'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: production
+      url: ${{ vars.PROD_NEXT_PUBLIC_APP_URL }}
+    permissions:
+      contents: read
+      id-token: write # OIDC federation into AWS, no static keys
+    env:
+      SHA: ${{ needs.preflight.outputs.sha }}
+      AWS_REGION: ${{ vars.PROD_AWS_REGION }}
+      ACCOUNT_ID: ${{ vars.PROD_AWS_ACCOUNT_ID }}
+      CLUSTER: ${{ vars.PROD_ECS_CLUSTER }}
+    steps:
+      - name: Check the production environment's configuration
+        env:
+          ROLE_ARN: ${{ secrets.PROD_AWS_DEPLOY_ROLE_ARN }}
+          SUBNETS: ${{ vars.PROD_ECS_SUBNETS }}
+          SECURITY_GROUP: ${{ vars.PROD_ECS_SECURITY_GROUP }}
+          API_URL: ${{ vars.PROD_NEXT_PUBLIC_API_URL }}
+          APP_HOSTNAMES: ${{ vars.PROD_NEXT_PUBLIC_APP_HOSTNAMES }}
+          APP_URL: ${{ vars.PROD_NEXT_PUBLIC_APP_URL }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in ROLE_ARN ACCOUNT_ID AWS_REGION CLUSTER SUBNETS SECURITY_GROUP API_URL APP_HOSTNAMES APP_URL; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::The production environment is missing: ${missing[*]}"
+            exit 1
+          fi
+          [[ "$ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::PROD_AWS_ACCOUNT_ID must be a 12-digit account ID."; exit 1; }
+          case "$ROLE_ARN" in
+            "arn:aws:iam::${ACCOUNT_ID}:role/"*) ;;
+            *) echo "::error::PROD_AWS_DEPLOY_ROLE_ARN is not a role in PROD_AWS_ACCOUNT_ID."; exit 1 ;;
+          esac
+          for url in "$API_URL" "$APP_URL"; do
+            [[ "$url" =~ ^https://[a-z0-9.-]+$ ]] || { echo "::error::$url must be an https origin without a path."; exit 1; }
+          done
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.sha }}
+          persist-credentials: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.PROD_AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.PROD_AWS_REGION }}
+          role-session-name: deploy-production-${{ github.run_id }}
+
+      - name: Credentials are for the production account
+        run: |
+          set -euo pipefail
+          actual=$(aws sts get-caller-identity --query Account --output text)
+          if [ "$actual" != "$ACCOUNT_ID" ]; then
+            echo "::error::These credentials are not for the production account. Stopping before any change."
+            exit 1
+          fi
+
+      - name: Login to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # The repositories have immutable tags: an image already pushed for this
+      # SHA (a re-run, or a rollback) is used as is, never rebuilt.
+      - name: Find images already in ECR
+        id: existing
+        run: |
+          set -euo pipefail
+          for app in api worker web; do
+            if aws ecr describe-images --repository-name "${CLUSTER}-${app}" --image-ids imageTag="$SHA" >/dev/null 2>&1; then
+              echo "$app=true" >> "$GITHUB_OUTPUT"
+              echo "${CLUSTER}-${app}:$SHA is already in ECR; reusing it."
+            else
+              echo "$app=false" >> "$GITHUB_OUTPUT"
+            fi
+          done
+
+      - name: Set up Docker Buildx
+        if: steps.existing.outputs.api != 'true' || steps.existing.outputs.worker != 'true' || steps.existing.outputs.web != 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & push image (api)
+        if: steps.existing.outputs.api != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/${{ vars.PROD_ECS_CLUSTER }}-api:${{ needs.preflight.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build & push image (worker)
+        if: steps.existing.outputs.worker != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/worker/Dockerfile
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/${{ vars.PROD_ECS_CLUSTER }}-worker:${{ needs.preflight.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build & push image (web)
+        if: steps.existing.outputs.web != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/${{ vars.PROD_ECS_CLUSTER }}-web:${{ needs.preflight.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ vars.PROD_NEXT_PUBLIC_API_URL }}
+            NEXT_PUBLIC_APP_HOSTNAMES=${{ vars.PROD_NEXT_PUBLIC_APP_HOSTNAMES }}
+            NEXT_PUBLIC_APP_URL=${{ vars.PROD_NEXT_PUBLIC_APP_URL }}
+
+      # Task definitions reference images by digest, so what runs is exactly
+      # what was pushed for this SHA.
+      - name: Resolve image digests
+        id: digests
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          set -euo pipefail
+          for app in api worker web; do
+            digest=$(aws ecr describe-images --repository-name "${CLUSTER}-${app}" --image-ids imageTag="$SHA" \
+              --query 'imageDetails[0].imageDigest' --output text)
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::No image digest for ${CLUSTER}-${app}:$SHA."; exit 1; }
+            echo "$app=$digest" >> "$GITHUB_OUTPUT"
+            echo "${app}_image=${REGISTRY}/${CLUSTER}-${app}@${digest}" >> "$GITHUB_OUTPUT"
+            echo "${CLUSTER}-${app}:$SHA = $digest"
+          done
+
+      # Builds can take a while; start the release itself on fresh
+      # credentials rather than the ones the builds began with.
+      - name: Refresh AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.PROD_AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.PROD_AWS_REGION }}
+          role-session-name: deploy-production-${{ github.run_id }}
+
+      # A failed migration stops the release here: the services keep running
+      # the previous revision, untouched.
+      - name: Run database migrations
+        env:
+          IMAGE: ${{ steps.digests.outputs.api_image }}
+          SUBNETS: ${{ vars.PROD_ECS_SUBNETS }}
+          SECURITY_GROUP: ${{ vars.PROD_ECS_SECURITY_GROUP }}
+        run: |
+          set -euo pipefail
+          read -r -a subnets <<< "$SUBNETS"
+          subnets_json=$(printf '"%s",' "${subnets[@]}" | sed 's/,$//')
+          td=$(aws ecs describe-task-definition --task-definition "${CLUSTER}-migrate" --query 'taskDefinition')
+          new=$(echo "$td" | jq --arg IMG "$IMAGE" '
+            .containerDefinitions[0].image=$IMG
+            | {family,taskRoleArn,executionRoleArn,networkMode,containerDefinitions,requiresCompatibilities,cpu,memory,runtimePlatform}')
+          arn=$(aws ecs register-task-definition --cli-input-json "$new" --query 'taskDefinition.taskDefinitionArn' --output text)
+          echo "Migration task definition: $arn"
+          task=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$arn" --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[$subnets_json],securityGroups=[$SECURITY_GROUP],assignPublicIp=DISABLED}" \
+            --started-by "gha-${GITHUB_RUN_ID}" \
+            --query 'tasks[0].taskArn' --output text)
+          if [ -z "$task" ] || [ "$task" = "None" ]; then
+            echo "::error::The migration task did not start. Services are unchanged."
+            exit 1
+          fi
+          echo "Migration task: $task"
+          # The waiter gives up after 10 minutes; keep waiting up to 30.
+          for _ in 1 2 3; do
+            if aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$task"; then break; fi
+          done
+          result=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$task" \
+            --query 'tasks[0].{status:lastStatus,stopCode:stopCode,stoppedReason:stoppedReason,exitCode:containers[0].exitCode,reason:containers[0].reason}' --output json)
+          echo "Migration result: $result"
+          code=$(echo "$result" | jq -r '.exitCode // "none"')
+          if [ "$(echo "$result" | jq -r '.status')" != "STOPPED" ]; then
+            echo "::error::The migration task is still running after 30 minutes. Services are unchanged; check the task before re-running."
+            exit 1
+          fi
+          if [ "$code" != "0" ]; then
+            echo "::error::Migrations failed (exit code $code). Services are unchanged and keep running the previous release. Read the task's log in /ecs/${CLUSTER}/migrate."
+            exit 1
+          fi
+          echo "Migrations applied."
+
+      - name: Deploy services (rolling, zero-downtime)
+        id: deploy
+        env:
+          API_IMAGE: ${{ steps.digests.outputs.api_image }}
+          WEB_IMAGE: ${{ steps.digests.outputs.web_image }}
+          WORKER_IMAGE: ${{ steps.digests.outputs.worker_image }}
+        run: |
+          set -euo pipefail
+          register() {
+            local app="$1" image="$2" td new
+            td=$(aws ecs describe-task-definition --task-definition "${CLUSTER}-${app}" --query 'taskDefinition')
+            new=$(echo "$td" | jq --arg IMG "$image" '
+              .containerDefinitions[0].image=$IMG
+              | {family,taskRoleArn,executionRoleArn,networkMode,containerDefinitions,requiresCompatibilities,cpu,memory,runtimePlatform}')
+            aws ecs register-task-definition --cli-input-json "$new" --query 'taskDefinition.taskDefinitionArn' --output text
+          }
+          for app in api web worker; do
+            case "$app" in
+              api) image="$API_IMAGE" ;;
+              web) image="$WEB_IMAGE" ;;
+              worker) image="$WORKER_IMAGE" ;;
+            esac
+            arn=$(register "$app" "$image")
+            echo "${app}_task_definition=$arn" >> "$GITHUB_OUTPUT"
+            echo "Updating ${CLUSTER}-${app} → ${arn}"
+            aws ecs update-service --cluster "$CLUSTER" --service "${CLUSTER}-${app}" \
+              --task-definition "$arn" >/dev/null
+          done
+          echo "Waiting for services to stabilize…"
+          # The waiter gives up after 10 minutes; a rollout may take longer.
+          for attempt in 1 2 3; do
+            if aws ecs wait services-stable --cluster "$CLUSTER" \
+              --services "${CLUSTER}-api" "${CLUSTER}-web" "${CLUSTER}-worker"; then
+              exit 0
+            fi
+            echo "Not stable yet (wait $attempt of 3)."
+          done
+          echo "::error::The services did not stabilize within 30 minutes. ECS's circuit breaker rolls a failing deployment back; check the service events."
+          exit 1
+
+      # services-stable also returns once ECS has rolled a failed deployment
+      # back, so check what is actually running. A finished rollout can take a
+      # few seconds to report COMPLETED: look again for up to two minutes
+      # before calling the release failed.
+      - name: Verify the release
+        env:
+          API_TD: ${{ steps.deploy.outputs.api_task_definition }}
+          WEB_TD: ${{ steps.deploy.outputs.web_task_definition }}
+          WORKER_TD: ${{ steps.deploy.outputs.worker_task_definition }}
+          API_DIGEST: ${{ steps.digests.outputs.api }}
+          WEB_DIGEST: ${{ steps.digests.outputs.web }}
+          WORKER_DIGEST: ${{ steps.digests.outputs.worker }}
+        run: |
+          set -euo pipefail
+          # Prints one line per problem; returns 1 if there was any.
+          verify() {
+            local app="$1" want_td="$2" want_digest="$3" svc ok tasks details bad tg ips health healthy
+            svc=$(aws ecs describe-services --cluster "$CLUSTER" --services "${CLUSTER}-${app}" --query 'services[0]')
+            ok=$(echo "$svc" | jq --arg TD "$want_td" '
+              (.deployments | length) == 1
+              and .deployments[0].status == "PRIMARY"
+              and .deployments[0].taskDefinition == $TD
+              and .deployments[0].rolloutState == "COMPLETED"
+              and .deployments[0].runningCount == .deployments[0].desiredCount
+              and .deployments[0].desiredCount > 0')
+            if [ "$ok" != "true" ]; then
+              echo "${app}: not only the new revision yet: $(echo "$svc" | jq -c '[.deployments[] | {status, rolloutState, taskDefinition: (.taskDefinition | split("/") | last), desiredCount, runningCount, failedTasks}]')"
+              return 1
+            fi
+            tasks=$(aws ecs list-tasks --cluster "$CLUSTER" --service-name "${CLUSTER}-${app}" --desired-status RUNNING --query 'taskArns' --output json)
+            if [ "$(echo "$tasks" | jq 'length')" -eq 0 ]; then
+              echo "${app}: no running tasks"
+              return 1
+            fi
+            mapfile -t task_arns < <(echo "$tasks" | jq -r '.[]')
+            details=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "${task_arns[@]}" --query 'tasks')
+            bad=$(echo "$details" | jq -c --arg TD "$want_td" --arg D "$want_digest" --arg APP "$app" '[.[] | select(
+              .taskDefinitionArn != $TD or .lastStatus != "RUNNING" or .containers[0].imageDigest != $D
+              or (($APP == "api" or $APP == "web") and .healthStatus != "HEALTHY"))
+              | {task: (.taskArn | split("/") | last), taskDefinition: (.taskDefinitionArn | split("/") | last), lastStatus, healthStatus, digest: .containers[0].imageDigest}]')
+            if [ "$bad" != "[]" ]; then
+              echo "${app}: tasks not on the new revision and digest, or not healthy: $bad"
+              return 1
+            fi
+            if [ "$app" != "worker" ]; then
+              tg=$(echo "$svc" | jq -r '.loadBalancers[0].targetGroupArn')
+              ips=$(echo "$details" | jq -r '[.[] | .attachments[] | select(.type == "ElasticNetworkInterface") | .details[] | select(.name == "privateIPv4Address") | .value] | sort | join(" ")')
+              health=$(aws elbv2 describe-target-health --target-group-arn "$tg" --query 'TargetHealthDescriptions[].{ip:Target.Id,state:TargetHealth.State}' --output json)
+              healthy=$(echo "$health" | jq -r '[.[] | select(.state == "healthy") | .ip] | sort | join(" ")')
+              if [ "$healthy" != "$ips" ]; then
+                echo "${app}: healthy targets [$healthy] are not exactly the new tasks [$ips]: $(echo "$health" | jq -c '.')"
+                return 1
+              fi
+            fi
+            echo "${app}: OK, $(echo "$tasks" | jq 'length') task(s) on $(basename "$want_td"), image $want_digest"
+          }
+          for attempt in 1 2 3 4 5 6 7; do
+            fail=0
+            verify api "$API_TD" "$API_DIGEST" || fail=1
+            verify web "$WEB_TD" "$WEB_DIGEST" || fail=1
+            verify worker "$WORKER_TD" "$WORKER_DIGEST" || fail=1
+            [ "$fail" = "0" ] && exit 0
+            [ "$attempt" = "7" ] && break
+            echo "Checking again in 20 seconds (attempt $attempt of 7)."
+            sleep 20
+          done
+          echo "::error::The release is not fully live on the new revision (see above). ECS's circuit breaker rolls back a failing deployment; check the service events."
+          exit 1
+
+      # TLS, host routing and the data stores, from outside, through the load
+      # balancer. Before the DNS cutover PROD_ALB_DNS_NAME sends these to the
+      # load balancer directly, still validating the real certificate.
+      - name: Smoke-check the public hosts
+        env:
+          API_URL: ${{ vars.PROD_NEXT_PUBLIC_API_URL }}
+          APP_URL: ${{ vars.PROD_NEXT_PUBLIC_APP_URL }}
+          ALB_DNS_NAME: ${{ vars.PROD_ALB_DNS_NAME }}
+        run: |
+          set -euo pipefail
+          api_host=${API_URL#https://}
+          app_host=${APP_URL#https://}
+          resolve=()
+          if [ -n "$ALB_DNS_NAME" ]; then
+            ip=$(getent ahostsv4 "$ALB_DNS_NAME" | awk 'NR == 1 { print $1 }') || true
+            [[ "$ip" =~ ^[0-9.]+$ ]] || { echo "::error::$ALB_DNS_NAME does not resolve."; exit 1; }
+            resolve=(--resolve "${api_host}:443:${ip}" --resolve "${app_host}:443:${ip}" --resolve "www.${app_host}:443:${ip}")
+            echo "Checking through the load balancer at $ip (PROD_ALB_DNS_NAME)."
+          fi
+          check() {
+            local want="$1" url="$2" got
+            got=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "${resolve[@]}" "$url") || true
+            if [ "$got" != "$want" ]; then
+              echo "::error::$url answered $got, expected $want."
+              return 1
+            fi
+            echo "$url → $got"
+          }
+          fail=0
+          ready=$(curl -sS --max-time 20 "${resolve[@]}" "${API_URL}/readyz") || { echo "::error::${API_URL}/readyz did not answer."; exit 1; }
+          echo "${API_URL}/readyz → $ready"
+          if [ "$(echo "$ready" | jq -r '.status // empty' 2>/dev/null)" != "ready" ]; then
+            echo "::error::The API is not ready (Postgres or Redis unreachable)."
+            fail=1
+          fi
+          check 200 "${APP_URL}/" || fail=1
+          check 200 "${APP_URL}/sign-in" || fail=1
+          check 200 "${APP_URL}/sign-up" || fail=1
+          # The web host must not serve the API: production keeps API paths off it.
+          check 404 "${APP_URL}/readyz" || fail=1
+          # www is an alias of the apex. The load balancer writes the port into
+          # Location (https://<host>:443/…), which names the same origin.
+          redirect=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 20 "${resolve[@]}" "https://www.${app_host}/sign-in?from=smoke") || true
+          redirect=$(printf '%s' "$redirect" | sed 's#^\([0-9]* https://[^/]*\):443/#\1/#')
+          if [ "$redirect" != "301 ${APP_URL}/sign-in?from=smoke" ]; then
+            echo "::error::https://www.${app_host}/sign-in answered '$redirect', expected a 301 to ${APP_URL}/sign-in?from=smoke."
+            fail=1
+          else
+            echo "https://www.${app_host}/sign-in → $redirect"
+          fi
+          [ "$fail" = "0" ]
+
+      - name: Summary
+        if: always()
+        env:
+          API_DIGEST: ${{ steps.digests.outputs.api }}
+          WEB_DIGEST: ${{ steps.digests.outputs.web }}
+          WORKER_DIGEST: ${{ steps.digests.outputs.worker }}
+          API_TD: ${{ steps.deploy.outputs.api_task_definition }}
+          WEB_TD: ${{ steps.deploy.outputs.web_task_definition }}
+          WORKER_TD: ${{ steps.deploy.outputs.worker_task_definition }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "### Production release of \`$SHA\`: $JOB_STATUS"
+            echo
+            echo "| Service | Task definition | Image digest |"
+            echo "|---|---|---|"
+            echo "| api | ${API_TD##*/} | ${API_DIGEST:-not resolved} |"
+            echo "| web | ${WEB_TD##*/} | ${WEB_DIGEST:-not resolved} |"
+            echo "| worker | ${WORKER_TD##*/} | ${WORKER_DIGEST:-not resolved} |"
+            echo
+            echo "Roll back: dispatch this workflow from main with the previously deployed SHA."
+          } >> "$GITHUB_STEP_SUMMARY"
