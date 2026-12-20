@@ -23,12 +23,11 @@
 }
 
 /*
- * Light theme — the homepage, /sign-in and /sign-up. Each renders
+ * Light theme — the homepage, dashboard, /sign-in and /sign-up. Each renders
  * `data-theme` on its root (app/page.tsx, components/auth/account-shell.tsx):
  * "light" or "dark" when the visitor pressed one (the `uf-theme` cookie, see
  * lib/theme.ts), otherwise "system", which follows prefers-color-scheme with no
- * script at all. Every other page has no such root and stays on the dark tokens
- * above.
+ * script at all. Pages without a theme root use the dark tokens above.
  *
  * `light-page` matches the document whenever that page is light, either way,
  * so each override is written once: the tokens below, the header and tour

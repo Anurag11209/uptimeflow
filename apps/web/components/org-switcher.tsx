@@ -8,15 +8,23 @@ import { authClient, useListOrganizations } from "@/lib/auth-client";
 import { useInvalidateOrg } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
-export function OrgSwitcher({ activeOrgId }: { activeOrgId: string | null }) {
+export function OrgSwitcher({
+  activeOrgId,
+  activeOrgName,
+}: {
+  activeOrgId: string | null;
+  activeOrgName?: string;
+}) {
   const router = useRouter();
   const { data: organizations } = useListOrganizations();
   const invalidateOrg = useInvalidateOrg();
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
 
-  const active =
-    organizations?.find((org) => org.id === activeOrgId) ?? organizations?.[0];
+  const active = activeOrgId
+    ? organizations?.find((org) => org.id === activeOrgId)
+    : organizations?.[0];
+  const activeName = active?.name ?? activeOrgName;
 
   async function selectOrg(orgId: string) {
     if (orgId === activeOrgId) {
@@ -36,24 +44,22 @@ export function OrgSwitcher({ activeOrgId }: { activeOrgId: string | null }) {
       <button
         onClick={() => setOpen((v) => !v)}
         disabled={switching}
+        aria-expanded={open}
+        aria-label={`Switch organization: ${activeName ?? "Select organization"}`}
         className="flex w-56 items-center justify-between gap-2 rounded-md border border-line-soft bg-panel px-3 py-2 text-sm transition-colors hover:border-line disabled:opacity-60"
       >
         <span className="flex items-center gap-2 truncate">
           <span className="grid size-6 shrink-0 place-items-center rounded border border-brand/40 bg-brand/10 font-[family-name:var(--font-mono)] text-[10px] text-brand">
-            {(active?.name ?? "?").slice(0, 2).toUpperCase()}
+            {(activeName ?? "?").slice(0, 2).toUpperCase()}
           </span>
-          <span className="truncate">{active?.name ?? "Select organization"}</span>
+          <span className="truncate">{activeName ?? "Select organization"}</span>
         </span>
         <ChevronsUpDown className="size-4 shrink-0 text-muted" />
       </button>
 
       {open ? (
         <>
-          <div
-            className="fixed inset-0 z-10"
-            onClick={() => setOpen(false)}
-            aria-hidden
-          />
+          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} aria-hidden />
           <div className="absolute z-20 mt-1 w-56 overflow-hidden rounded-md border border-line bg-panel-2 py-1 shadow-xl">
             {organizations?.map((org) => (
               <button
@@ -62,9 +68,7 @@ export function OrgSwitcher({ activeOrgId }: { activeOrgId: string | null }) {
                 className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-panel"
               >
                 <span className="truncate">{org.name}</span>
-                {org.id === (active?.id ?? "") ? (
-                  <Check className="size-4 text-brand" />
-                ) : null}
+                {org.id === (active?.id ?? "") ? <Check className="size-4 text-brand" /> : null}
               </button>
             ))}
             <div className="my-1 h-px bg-line-soft" />

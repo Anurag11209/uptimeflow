@@ -2,24 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import {
-  ArrowRight,
-  BellRing,
-  CheckCircle2,
-  Circle,
-  Globe2,
-  LayoutPanelTop,
-  Radar,
-  Sparkles,
-  Users,
-  X,
-} from "lucide-react";
-import { ButtonLink } from "@/components/ui/button-link";
-import { Card } from "@/components/ui/card";
+import { ArrowRight, BellRing, CheckCircle2, LayoutPanelTop, Radar, Users, X } from "lucide-react";
 import { useAlertChannels, useMonitors } from "@/lib/monitors";
 import { useMembers } from "@/lib/queries";
 import { useStatusPages } from "@/lib/status-pages";
-import { cn } from "@/lib/utils";
 
 interface OnboardingChecklistProps {
   orgId: string | undefined;
@@ -59,7 +45,7 @@ export function OnboardingChecklist({ orgId, canManage }: OnboardingChecklistPro
     {
       id: "monitor",
       label: "Create your first monitor",
-      description: "Set up HTTP, Ping, SSL, or TCP synthetic checks with sub-minute intervals.",
+      description: "Track uptime and response time for a website or API.",
       icon: Radar,
       href: "/dashboard/monitors/new",
       actionText: "New monitor",
@@ -68,7 +54,7 @@ export function OnboardingChecklist({ orgId, canManage }: OnboardingChecklistPro
     {
       id: "alerts",
       label: "Connect an alert channel",
-      description: "Receive instant outage notifications via Slack, Discord, Email, Webhooks, or SMS.",
+      description: "Choose where your team receives outage and recovery alerts.",
       icon: BellRing,
       href: "/dashboard/settings/alert-channels",
       actionText: "Add channel",
@@ -77,7 +63,7 @@ export function OnboardingChecklist({ orgId, canManage }: OnboardingChecklistPro
     {
       id: "status-page",
       label: "Launch a public status page",
-      description: "Communicate real-time reliability and historical uptime under your own domain.",
+      description: "Share service health and incident updates with customers.",
       icon: LayoutPanelTop,
       href: "/dashboard/status-pages",
       actionText: "Status pages",
@@ -86,7 +72,7 @@ export function OnboardingChecklist({ orgId, canManage }: OnboardingChecklistPro
     {
       id: "team",
       label: "Invite team members",
-      description: "Collaborate on incident response, on-call schedules, and infrastructure health.",
+      description: "Give teammates access to this workspace.",
       icon: Users,
       href: "/dashboard/settings/members",
       actionText: "Invite team",
@@ -95,102 +81,62 @@ export function OnboardingChecklist({ orgId, canManage }: OnboardingChecklistPro
   ];
 
   const completedCount = steps.filter((s) => s.completed).length;
-  const progressPct = (completedCount / steps.length) * 100;
   const allDone = completedCount === steps.length;
 
   // Don't clutter the UI if user has already accomplished all 4 steps
   if (allDone) return null;
 
   return (
-    <Card className="relative overflow-hidden border-brand/30 bg-gradient-to-br from-panel via-panel to-brand/5 p-6 shadow-lg">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="grid size-6 place-items-center rounded-full bg-brand/20 text-brand">
-              <Sparkles className="size-3.5" />
-            </span>
-            <h2 className="font-[family-name:var(--font-display)] text-base font-semibold text-text">
-              Quick Setup Guide
-            </h2>
-            <span className="rounded-full border border-brand/40 bg-brand/10 px-2 py-0.5 font-[family-name:var(--font-mono)] text-[11px] font-medium text-brand">
-              {completedCount} of {steps.length} complete
-            </span>
-          </div>
-          <p className="mt-1 text-xs text-muted">
-            Get your production observability fully operational in under 3 minutes.
-          </p>
+    <section className="uf-setup" aria-labelledby="workspace-setup-heading">
+      <button
+        className="uf-setup-dismiss"
+        type="button"
+        onClick={onDismiss}
+        aria-label="Dismiss setup guide"
+      >
+        <X size={16} />
+      </button>
+      <div className="uf-setup-intro">
+        <h2 id="workspace-setup-heading">Workspace setup</h2>
+        <p>Connect your first service and choose how your team hears about incidents.</p>
+        <div className="uf-setup-art" aria-hidden="true">
+          <span className="uf-setup-orbit">
+            <span className="uf-mark" />
+          </span>
         </div>
-
-        <button
-          type="button"
-          onClick={onDismiss}
-          title="Dismiss setup guide"
-          aria-label="Dismiss setup guide"
-          className="rounded p-1 text-muted transition-colors hover:bg-panel-2 hover:text-text"
-        >
-          <X className="size-4" />
-        </button>
+        <div className="uf-setup-progress">
+          <span>
+            {completedCount} of {steps.length} complete
+          </span>
+          <div aria-hidden="true" className="uf-progress-track">
+            {steps.map((step, index) => (
+              <i key={step.id} data-filled={index < completedCount} />
+            ))}
+          </div>
+        </div>
       </div>
-
-      {/* Progress Bar */}
-      <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-panel-2">
-        <div
-          className="h-full bg-brand transition-all duration-500 ease-out"
-          style={{ width: `${progressPct}%` }}
-        />
-      </div>
-
-      {/* Checklist Grid */}
-      <div className="mt-5 grid gap-3 sm:grid-cols-2">
-        {steps.map((step) => {
-          const Icon = step.icon;
-          return (
-            <div
-              key={step.id}
-              className={cn(
-                "flex flex-col justify-between rounded-lg border p-4 transition-colors",
-                step.completed
-                  ? "border-line-soft bg-panel-2/40 opacity-75"
-                  : "border-line bg-panel-2 hover:border-brand/40",
-              )}
-            >
-              <div className="flex items-start gap-3">
-                <span className="mt-0.5 shrink-0">
-                  {step.completed ? (
-                    <CheckCircle2 className="size-4 text-up" />
-                  ) : (
-                    <Circle className="size-4 text-muted/60" />
-                  )}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 font-medium text-sm text-text">
-                    <Icon className="size-3.5 text-muted shrink-0" />
-                    <span className={cn(step.completed && "line-through text-muted")}>
-                      {step.label}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-muted">
-                    {step.description}
-                  </p>
-                </div>
-              </div>
-
-              {!step.completed && canManage ? (
-                <div className="mt-3.5 flex justify-end">
-                  <ButtonLink
-                    href={step.href}
-                    variant="secondary"
-                    size="sm"
-                    className="gap-1.5 text-xs"
-                  >
-                    {step.actionText} <ArrowRight className="size-3" />
-                  </ButtonLink>
-                </div>
-              ) : null}
+      <ul className="uf-setup-steps">
+        {steps.map(({ id, label, icon: Icon, completed, href, description, actionText }) => (
+          <li key={id} data-completed={completed}>
+            <span className="uf-step-icon" aria-hidden="true">
+              {completed ? <CheckCircle2 size={19} /> : <Icon size={19} />}
+            </span>
+            <div className="uf-step-copy">
+              <h3>
+                {label}
+                {completed && <span className="sr-only">, complete</span>}
+              </h3>
+              <p>{description}</p>
             </div>
-          );
-        })}
-      </div>
-    </Card>
+            {!completed && canManage && (
+              <Link href={href} className="uf-step-action" aria-label={actionText}>
+                <span>{actionText}</span>
+                <ArrowRight size={15} aria-hidden="true" />
+              </Link>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
