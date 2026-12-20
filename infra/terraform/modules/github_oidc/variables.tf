@@ -40,6 +40,29 @@ variable "deploy_environment" {
   }
 }
 
+variable "additional_trusted_subjects" {
+  description = "Further exact OIDC subjects that may assume the deploy role, next to the one built from github_owner, github_repo and deploy_branch or deploy_environment. Only for a change that makes GitHub issue the same runs a different subject, such as transferring or renaming the repository: list the other subject for as long as both can occur, then remove it. Each entry is matched exactly and must be for the same branch or environment as the primary subject, under the repository's other identity: \"repo:<owner>/<repo>:…\" or the immutable \"repo:<owner>@<owner id>/<repo>@<repo id>:…\"."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for s in var.additional_trusted_subjects :
+      startswith(s, "repo:") && endswith(s, ":${local.subject_scope}") && can(regex(
+        "^([A-Za-z0-9_-]+/[A-Za-z0-9._-]+|[A-Za-z0-9_-]+@[0-9]+/[A-Za-z0-9._-]+@[0-9]+)$",
+        trimsuffix(trimprefix(s, "repo:"), ":${local.subject_scope}"),
+      ))
+    ])
+    error_message = "Each additional trusted subject must be a literal \"repo:<owner>/<repo>:<scope>\" or \"repo:<owner>@<owner id>/<repo>@<repo id>:<scope>\" whose <scope> is the primary subject's own (the same branch, or the same environment). No wildcards, and no other branch, tag, pull request or environment."
+  }
+
+  validation {
+    condition     = length(distinct(concat([local.primary_subject], var.additional_trusted_subjects))) == 1 + length(var.additional_trusted_subjects)
+    error_message = "additional_trusted_subjects must not repeat the primary subject or one another."
+  }
+}
+
 variable "ecr_repository_arns" {
   description = "ARNs of the ECR repositories CI is allowed to push images to."
   type        = list(string)

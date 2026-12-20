@@ -22,7 +22,8 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 ###############################################################################
-# Trust policy: exactly one OIDC subject may assume the deploy role.
+# Trust policy: only the listed OIDC subjects may assume the deploy role. That
+# is one subject, except while the repository changes identity (see the end).
 #
 # With GitHub's default subject template, which this repo uses:
 #   - a job without `environment:` in a run triggered by a push to <branch>
@@ -41,15 +42,29 @@ resource "aws_iam_openid_connect_provider" "github" {
 #
 # Customizing the repo's OIDC subject template, or anything that moves the
 # repo to GitHub's immutable subject format (such as renaming or transferring
-# it), changes the subject and must be matched here.
+# it), changes the subject and must be matched here. The immutable format
+# carries the owner and repository IDs:
+#   "repo:<owner>@<owner id>/<repo>@<repo id>:ref:refs/heads/<branch>".
+#
+# For such a change, additional_trusted_subjects lists the other subject of
+# the same runs, so that deploys work on both sides of it. Every subject is
+# still matched exactly, and each must have the primary subject's own scope
+# (the same branch, or the same environment), so the list can never add a
+# pull request, a tag, another branch, or a way around an environment's
+# protection rules. Empty (the default) trusts the primary subject alone.
 ###############################################################################
 
 locals {
-  trusted_subject = (
+  # What the subject says about the run, after the repository's identity.
+  subject_scope = (
     var.deploy_environment == null
-    ? "repo:${var.github_owner}/${var.github_repo}:ref:refs/heads/${var.deploy_branch}"
-    : "repo:${var.github_owner}/${var.github_repo}:environment:${var.deploy_environment}"
+    ? "ref:refs/heads/${var.deploy_branch}"
+    : "environment:${var.deploy_environment}"
   )
+
+  primary_subject = "repo:${var.github_owner}/${var.github_repo}:${local.subject_scope}"
+
+  trusted_subjects = concat([local.primary_subject], var.additional_trusted_subjects)
 }
 
 data "aws_iam_policy_document" "assume_role" {
@@ -72,7 +87,7 @@ data "aws_iam_policy_document" "assume_role" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = [local.trusted_subject]
+      values   = local.trusted_subjects
     }
   }
 }
