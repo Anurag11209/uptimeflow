@@ -40,7 +40,7 @@
     {
       "Sid": "SesAccount",
       "Effect": "Allow",
-      "Action": ["ses:GetAccount", "ses:PutAccountDetails"],
+      "Action": ["ses:GetAccount", "ses:PutAccountDetails", "ses:PutAccountSuppressionAttributes"],
       "Resource": "*",
       "Condition": {"StringEquals": {"aws:RequestedRegion": "__REGION__"}}
     },
