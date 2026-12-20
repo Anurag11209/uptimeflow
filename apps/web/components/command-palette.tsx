@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Activity,
   BarChart3,
   LayoutPanelTop,
   Radar,
@@ -12,6 +11,7 @@ import {
   Siren,
   Wrench,
 } from "lucide-react";
+import { BrandMark } from "@/components/brand-mark";
 import { HealthBadge } from "@/components/monitors/health-badge";
 import { useActiveOrg } from "@/lib/queries";
 import { monitorTarget, useMonitors, type MonitorListItem } from "@/lib/monitors";
@@ -28,7 +28,7 @@ interface Command {
 
 /** Shown by default with an empty query — kept short so it's scannable at a glance. */
 const TOP_LEVEL_COMMANDS: Command[] = [
-  { id: "nav-overview", label: "Overview", href: "/dashboard", icon: Activity },
+  { id: "nav-overview", label: "Overview", href: "/dashboard", icon: BrandMark },
   { id: "nav-monitors", label: "Monitors", href: "/dashboard/monitors", icon: Radar },
   { id: "nav-incidents", label: "Incidents", href: "/dashboard/incidents", icon: Siren },
   { id: "nav-analytics", label: "Analytics", href: "/dashboard/analytics", icon: BarChart3 },

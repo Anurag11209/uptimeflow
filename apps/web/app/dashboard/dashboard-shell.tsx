@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
-  Activity,
   BarChart3,
   ChevronsLeft,
   ChevronsRight,
@@ -17,6 +16,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { BrandMark } from "@/components/brand-mark";
 import { ThemeSwitch } from "@/components/home/theme-switch";
 import type { ThemeSetting } from "@/lib/theme";
 import { OrgSwitcher } from "@/components/org-switcher";
@@ -30,7 +30,7 @@ import { clearDashboardHandoff, reasonForMissingSession, signInPath } from "@/li
 import { cn } from "@/lib/utils";
 
 const NAV = [
-  { href: "/dashboard", label: "Overview", icon: Activity, exact: true },
+  { href: "/dashboard", label: "Overview", icon: BrandMark, exact: true },
   { href: "/dashboard/monitors", label: "Monitors", icon: Radar },
   { href: "/dashboard/incidents", label: "Incidents", icon: Siren },
   { href: "/dashboard/analytics", label: "Analytics", icon: BarChart3 },
@@ -188,7 +188,7 @@ export function DashboardShell({
               </button>
 
               <Link href="/dashboard" className="uf-brand" aria-label="Uptime Flow dashboard">
-                <span className="uf-mark" aria-hidden="true" />
+                <BrandMark className="h-[1.6rem] w-[1.65rem]" />
                 Uptime Flow
               </Link>
               <div className="hidden min-w-0 border-l border-line-soft pl-4 md:block">
@@ -242,7 +242,7 @@ export function DashboardShell({
             >
               <div className="mb-4 flex items-center justify-between border-b border-line-soft pb-3">
                 <span className="uf-brand">
-                  <span className="uf-mark" aria-hidden="true" />
+                  <BrandMark className="h-[1.6rem] w-[1.65rem]" />
                   Uptime Flow
                 </span>
                 <button
