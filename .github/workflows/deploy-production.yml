@@ -61,7 +61,10 @@ concurrency:
 jobs:
   preflight:
     name: Preflight (no AWS credentials)
-    if: github.repository == 'Anurag11209/uptimeflow'
+    # Only this repository, matched by its ID: unlike the owner/name, the ID
+    # stays the same when the repository is renamed or transferred, and a
+    # fork has its own.
+    if: github.repository_id == '1270417189'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -124,7 +127,7 @@ jobs:
   release:
     name: Build, migrate and deploy production
     needs: preflight
-    if: github.repository == 'Anurag11209/uptimeflow'
+    if: github.repository_id == '1270417189'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment:

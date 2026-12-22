@@ -202,6 +202,9 @@ module "github_oidc" {
   ecs_cluster_arn          = module.ecs.cluster_arn
   ecs_service_arns         = module.ecs.service_arns_list
   task_role_arns           = module.ecs.passable_role_arns
+
+  # Empty unless a repository transfer or rename is changing the subject.
+  additional_trusted_subjects = var.github_additional_trusted_subjects
 }
 
 # Public hosted zone for the whole domain (production). Staging's DNS stays

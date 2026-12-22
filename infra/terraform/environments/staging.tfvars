@@ -37,3 +37,15 @@ worker_desired_count = 1
 
 enable_deletion_protection = false
 log_retention_days         = 14
+
+# TEMPORARY, for the repository's transfer from the Anurag11209 account to the
+# uptime-flow organization. The transfer changes the OIDC subject GitHub issues
+# for a push to main: from "repo:Anurag11209/uptimeflow:ref:refs/heads/main"
+# (built from the github_owner and github_repo defaults) to the immutable form
+# below, which carries the organization's ID (371346451) and the repository's
+# (1270417189). The deploy role trusts both, each matched exactly, so ci.yml's
+# staging deploy works before and after the transfer. Once deploys run from
+# the organization, make the new subject the only one and remove this.
+github_additional_trusted_subjects = [
+  "repo:uptime-flow@371346451/uptimeflow@1270417189:ref:refs/heads/main",
+]

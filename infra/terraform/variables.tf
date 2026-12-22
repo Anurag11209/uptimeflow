@@ -446,3 +446,10 @@ variable "github_deploy_environment" {
   type        = string
   default     = null
 }
+
+variable "github_additional_trusted_subjects" {
+  description = "Further exact OIDC subjects that may assume the deploy role, next to the one built from github_owner, github_repo and the branch or environment. Only while a repository transfer or rename makes GitHub issue the same runs a different subject; empty otherwise. See modules/github_oidc."
+  type        = list(string)
+  default     = []
+  nullable    = false
+}
