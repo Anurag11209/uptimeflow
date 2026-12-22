@@ -217,8 +217,11 @@ Transferring or renaming the repository changes the subject again. Before such
 a change, add the subject the same runs get afterwards to
 `github_additional_trusted_subjects` and apply, so deploys work on both sides
 of it; afterwards, make the new subject the primary one and remove the old.
-`environments/staging.tfvars` still lists the subject from before the move to
-`uptime-flow`, until a staging deploy has run from the organization.
+Staging now expects only the `uptime-flow` organization's immutable subject,
+which the root defaults build for a push to `main`:
+`repo:uptime-flow@371346451/uptimeflow@1270417189:ref:refs/heads/main`.
+`environments/staging.tfvars` adds no other subject and no longer lists the
+name-based one from before the transfer.
 
 Production is never deployed by a push. See "Production" below.
 
