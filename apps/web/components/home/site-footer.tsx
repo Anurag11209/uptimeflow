@@ -1,4 +1,4 @@
-const REPO = "https://github.com/Anurag11209/uptimeflow";
+const REPO = "https://github.com/uptime-flow/uptimeflow";
 
 /**
  * Footer destinations, grouped. Every one resolves for a signed-out visitor:

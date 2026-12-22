@@ -14,6 +14,10 @@
 # additional_trusted_subjects adds the other subject of the same runs: still
 # exact, and only for the primary subject's own branch or environment.
 #
+# After it, github_owner_id and github_repo_id make the immutable subject the
+# primary one (the last section). The runs before that leave the IDs unset and
+# keep covering the name-based form, with the owner the repository had then.
+#
 # Runs offline: the AWS provider is mocked, so no credentials or backend are
 # needed. `terraform init -backend=false && terraform test` from infra/terraform.
 
@@ -455,4 +459,233 @@ run "environment_role_accepts_the_same_environment_under_the_other_identity" {
     ]))
     error_message = "The sub condition must be an exact StringEquals, never a StringLike pattern."
   }
+}
+
+# ── After the transfer: the immutable subject is the primary one ──────
+
+# With both IDs the role trusts the immutable subject and nothing else: not
+# the name-based subject of either owner, and not a subject whose names match
+# while an ID differs (a name someone else registered later).
+run "ids_make_the_immutable_subject_the_only_one" {
+  command = apply
+  module {
+    source = "./modules/github_oidc"
+  }
+  variables {
+    github_owner    = "uptime-flow"
+    github_owner_id = "371346451"
+    github_repo_id  = "1270417189"
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [
+        for c in s.condition : c.test == "StringEquals"
+        if c.variable == "token.actions.githubusercontent.com:sub"
+      ]
+    ]))
+    error_message = "The sub condition must be an exact StringEquals, never a StringLike pattern."
+  }
+
+  assert {
+    condition = flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [
+        for c in s.condition : c.values
+        if c.variable == "token.actions.githubusercontent.com:sub"
+      ]
+      ]) == [
+      "repo:uptime-flow@371346451/uptimeflow@1270417189:ref:refs/heads/main",
+    ]
+    error_message = "With both IDs, the deploy role must trust exactly the immutable main-push subject."
+  }
+
+  assert {
+    condition = length(setintersection(flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [
+        for c in s.condition : c.values
+        if c.variable == "token.actions.githubusercontent.com:sub"
+      ]
+      ]), [
+      "repo:uptime-flow/uptimeflow:ref:refs/heads/main",
+      "repo:Anurag11209/uptimeflow:ref:refs/heads/main",
+      "repo:uptime-flow@371346452/uptimeflow@1270417189:ref:refs/heads/main",
+      "repo:uptime-flow@371346451/uptimeflow@1270417188:ref:refs/heads/main",
+      "repo:uptime-flow@371346451/another-repo@1270417190:ref:refs/heads/main",
+      "repo:someone-else@371346451/uptimeflow@1270417189:ref:refs/heads/main",
+      "repo:uptime-flow@371346451/uptimeflow@1270417189:ref:refs/heads/feature/new-checks",
+      "repo:uptime-flow@371346451/uptimeflow@1270417189:ref:refs/heads/main-hotfix",
+      "repo:uptime-flow@371346451/uptimeflow@1270417189:ref:refs/tags/v1.0.0",
+      "repo:uptime-flow@371346451/uptimeflow@1270417189:pull_request",
+      "repo:uptime-flow@371346451/uptimeflow@1270417189:environment:staging",
+      "repo:uptime-flow@371346451/uptimeflow@1270417189:environment:production",
+    ])) == 0
+    error_message = "Name-based subjects, wrong IDs, other repositories, branches, tags, pull requests and environments must not match."
+  }
+
+  assert {
+    condition = flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [
+        for c in s.condition : c.values
+        if c.variable == "token.actions.githubusercontent.com:aud"
+      ]
+    ]) == ["sts.amazonaws.com"]
+    error_message = "The audience must stay sts.amazonaws.com."
+  }
+
+  assert {
+    condition = length(data.aws_iam_policy_document.assume_role.statement) == 1 && toset(flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [for c in s.condition : c.variable]
+      ])) == toset([
+      "token.actions.githubusercontent.com:aud",
+      "token.actions.githubusercontent.com:sub",
+    ])
+    error_message = "The trust policy must stay one statement whose only conditions are aud and sub."
+  }
+
+  assert {
+    condition     = output.trusted_subjects == ["repo:uptime-flow@371346451/uptimeflow@1270417189:ref:refs/heads/main"]
+    error_message = "The trusted_subjects output must list what the trust policy matches."
+  }
+}
+
+# Staging until the old subject is removed: the immutable primary, plus the
+# name-based subject from before the transfer.
+run "ids_with_the_pre_transfer_subject_trust_exactly_both" {
+  command = apply
+  module {
+    source = "./modules/github_oidc"
+  }
+  variables {
+    github_owner                = "uptime-flow"
+    github_owner_id             = "371346451"
+    github_repo_id              = "1270417189"
+    additional_trusted_subjects = ["repo:Anurag11209/uptimeflow:ref:refs/heads/main"]
+  }
+
+  assert {
+    condition = flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [
+        for c in s.condition : c.values
+        if c.variable == "token.actions.githubusercontent.com:sub"
+      ]
+      ]) == [
+      "repo:uptime-flow@371346451/uptimeflow@1270417189:ref:refs/heads/main",
+      "repo:Anurag11209/uptimeflow:ref:refs/heads/main",
+    ]
+    error_message = "The deploy role must trust exactly the immutable main-push subject and the one from before the transfer."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [
+        for c in s.condition : c.test == "StringEquals"
+        if c.variable == "token.actions.githubusercontent.com:sub"
+      ]
+    ]))
+    error_message = "The sub condition must be an exact StringEquals, never a StringLike pattern."
+  }
+}
+
+run "ids_make_the_environment_subject_immutable" {
+  command = apply
+  module {
+    source = "./modules/github_oidc"
+  }
+  variables {
+    name_prefix        = "uptimeflow-production"
+    github_owner       = "uptime-flow"
+    github_owner_id    = "371346451"
+    github_repo_id     = "1270417189"
+    deploy_environment = "production"
+  }
+
+  assert {
+    condition = flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [
+        for c in s.condition : c.values
+        if c.variable == "token.actions.githubusercontent.com:sub"
+      ]
+      ]) == [
+      "repo:uptime-flow@371346451/uptimeflow@1270417189:environment:production",
+    ]
+    error_message = "With both IDs and deploy_environment, the role must trust exactly that environment's immutable subject."
+  }
+
+  assert {
+    condition = length(setintersection(flatten([
+      for s in data.aws_iam_policy_document.assume_role.statement : [
+        for c in s.condition : c.values
+        if c.variable == "token.actions.githubusercontent.com:sub"
+      ]
+      ]), [
+      "repo:uptime-flow@371346451/uptimeflow@1270417189:ref:refs/heads/main",
+      "repo:uptime-flow/uptimeflow:environment:production",
+      "repo:Anurag11209/uptimeflow:environment:production",
+      "repo:uptime-flow@371346451/uptimeflow@1270417189:environment:staging",
+    ])) == 0
+    error_message = "Staging's push-to-main subject, name-based subjects and other environments must not match."
+  }
+}
+
+# One ID without the other would silently build the name-based subject.
+run "rejects_an_owner_id_without_a_repo_id" {
+  command = plan
+  module {
+    source = "./modules/github_oidc"
+  }
+  variables {
+    github_owner_id = "371346451"
+  }
+  expect_failures = [var.github_owner_id]
+}
+
+run "rejects_a_repo_id_without_an_owner_id" {
+  command = plan
+  module {
+    source = "./modules/github_oidc"
+  }
+  variables {
+    github_repo_id = "1270417189"
+  }
+  expect_failures = [var.github_owner_id]
+}
+
+run "rejects_a_wildcard_owner_id" {
+  command = plan
+  module {
+    source = "./modules/github_oidc"
+  }
+  variables {
+    github_owner_id = "*"
+    github_repo_id  = "1270417189"
+  }
+  expect_failures = [var.github_owner_id]
+}
+
+# A name pasted where the ID belongs.
+run "rejects_a_repo_id_that_is_not_a_number" {
+  command = plan
+  module {
+    source = "./modules/github_oidc"
+  }
+  variables {
+    github_owner_id = "371346451"
+    github_repo_id  = "uptimeflow"
+  }
+  expect_failures = [var.github_repo_id]
+}
+
+# With IDs, repeating the primary subject is still refused.
+run "rejects_an_additional_subject_that_repeats_the_immutable_primary" {
+  command = plan
+  module {
+    source = "./modules/github_oidc"
+  }
+  variables {
+    github_owner                = "uptime-flow"
+    github_owner_id             = "371346451"
+    github_repo_id              = "1270417189"
+    additional_trusted_subjects = ["repo:uptime-flow@371346451/uptimeflow@1270417189:ref:refs/heads/main"]
+  }
+  expect_failures = [var.additional_trusted_subjects]
 }

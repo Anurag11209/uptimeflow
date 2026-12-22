@@ -38,7 +38,7 @@ const VIEWS = [
 ] as const;
 type View = (typeof VIEWS)[number];
 
-const REPO = "https://github.com/Anurag11209/uptimeflow";
+const REPO = "https://github.com/uptime-flow/uptimeflow";
 
 /** The header's links to the product, each opening the demo on its view. */
 const PRODUCT_LINKS = [
@@ -736,7 +736,7 @@ test.describe("below the tour", () => {
       } else {
         // The repository docs: the same URLs the header's Documentation and
         // Resources links use, not a second set to keep in step.
-        expect(href, label).toMatch(/^https:\/\/github\.com\/Anurag11209\/uptimeflow\//);
+        expect(href, label).toMatch(/^https:\/\/github\.com\/uptime-flow\/uptimeflow\//);
         await expect(
           page.locator(`header a[href="${href}"]`),
           `${label} is also in the header`,
