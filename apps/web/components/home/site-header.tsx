@@ -5,7 +5,7 @@ import { ThemeSwitch } from "@/components/home/theme-switch";
 import { demoViewHref } from "@/lib/demo-tour";
 import type { ThemeSetting } from "@/lib/theme";
 
-const REPO = "https://github.com/Anurag11209/uptimeflow";
+const REPO = "https://github.com/uptime-flow/uptimeflow";
 
 type NavLink = { label: string; href: string; icon?: ReactNode };
 type NavGroup = { label: string; links: NavLink[] };

@@ -27,10 +27,16 @@ resource "aws_iam_openid_connect_provider" "github" {
 #
 # With GitHub's default subject template, which this repo uses:
 #   - a job without `environment:` in a run triggered by a push to <branch>
-#     gets "repo:<owner>/<repo>:ref:refs/heads/<branch>";
+#     gets "repo:<repository>:ref:refs/heads/<branch>";
 #   - a job that names an environment gets
-#     "repo:<owner>/<repo>:environment:<name>", whatever event or branch
+#     "repo:<repository>:environment:<name>", whatever event or branch
 #     started the run.
+# <repository> is "<owner>/<repo>" for a repository that still has GitHub's
+# name-based subjects, and "<owner>@<owner id>/<repo>@<repo id>" for one on the
+# immutable format: every repository created, renamed or transferred after
+# GitHub introduced it. github_owner_id and github_repo_id, set together,
+# select the immutable form; a role built from it stops matching when either
+# name is re-registered by someone else, because the IDs are never reused.
 # Other branches, tags ("…:ref:refs/tags/<tag>") and pull requests
 # ("…:pull_request") get different subjects, so an exact StringEquals rejects
 # them.
@@ -42,9 +48,8 @@ resource "aws_iam_openid_connect_provider" "github" {
 #
 # Customizing the repo's OIDC subject template, or anything that moves the
 # repo to GitHub's immutable subject format (such as renaming or transferring
-# it), changes the subject and must be matched here. The immutable format
-# carries the owner and repository IDs:
-#   "repo:<owner>@<owner id>/<repo>@<repo id>:ref:refs/heads/<branch>".
+# it), changes the subject and must be matched here. A later rename or
+# transfer changes it again, because the subject carries the names too.
 #
 # For such a change, additional_trusted_subjects lists the other subject of
 # the same runs, so that deploys work on both sides of it. Every subject is
@@ -62,7 +67,16 @@ locals {
     : "environment:${var.deploy_environment}"
   )
 
-  primary_subject = "repo:${var.github_owner}/${var.github_repo}:${local.subject_scope}"
+  # The repository as the subject names it: with both IDs, GitHub's immutable
+  # form; with neither, the name-based one. The variables refuse one without
+  # the other.
+  repository_identity = (
+    var.github_owner_id != null && var.github_repo_id != null
+    ? "${var.github_owner}@${var.github_owner_id}/${var.github_repo}@${var.github_repo_id}"
+    : "${var.github_owner}/${var.github_repo}"
+  )
+
+  primary_subject = "repo:${local.repository_identity}:${local.subject_scope}"
 
   trusted_subjects = concat([local.primary_subject], var.additional_trusted_subjects)
 }

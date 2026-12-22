@@ -207,14 +207,18 @@ github_actions_deploy_role_arn`, and the **variables** listed in
 `ECS_SUBNETS`, `ECS_SECURITY_GROUP`, `NEXT_PUBLIC_API_URL`). On push to `main`,
 CI builds images → pushes to ECR → runs the migration task → rolls the services.
 
-The deploy role matches the OIDC subject of those runs exactly, and
-transferring or renaming the repository changes that subject, from
-`repo:<owner>/<repo>:…` to the immutable `repo:<owner>@<owner id>/<repo>@<repo
-id>:…`. Before such a change, add the subject the same runs get afterwards to
+The deploy role matches the OIDC subject of those runs exactly. Since its
+transfer to the `uptime-flow` organization the repository has GitHub's
+immutable subjects, `repo:<owner>@<owner id>/<repo>@<repo id>:…`, built from
+`github_owner`, `github_owner_id`, `github_repo` and `github_repo_id`, whose
+defaults are this repository's.
+
+Transferring or renaming the repository changes the subject again. Before such
+a change, add the subject the same runs get afterwards to
 `github_additional_trusted_subjects` and apply, so deploys work on both sides
-of it; afterwards, make the new subject the only one.
-`environments/staging.tfvars` carries that entry for the move to the
-`uptime-flow` organization.
+of it; afterwards, make the new subject the primary one and remove the old.
+`environments/staging.tfvars` still lists the subject from before the move to
+`uptime-flow`, until a staging deploy has run from the organization.
 
 Production is never deployed by a push. See "Production" below.
 

@@ -11,8 +11,8 @@ name: Deploy production
 #   2. release names the `production` environment. GitHub holds the job until
 #      one of the environment's required reviewers approves it. Only then can
 #      it request an OIDC token with the subject
-#      repo:<owner>/<repo>:environment:production, the only one the production
-#      deploy role trusts.
+#      repo:<owner>@<owner id>/<repo>@<repo id>:environment:production, the
+#      only one the production deploy role trusts.
 #
 # Configuration lives only in the `production` environment, under names
 # staging does not use, so no repo-level (staging) value can stand in for a

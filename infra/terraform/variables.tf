@@ -432,13 +432,30 @@ variable "enable_deletion_protection" {
 variable "github_owner" {
   description = "GitHub org/user that owns the repo (OIDC trust)."
   type        = string
-  default     = "Anurag11209"
+  default     = "uptime-flow"
 }
 
 variable "github_repo" {
   description = "GitHub repository name (OIDC trust)."
   type        = string
   default     = "uptimeflow"
+}
+
+# The repository has been on GitHub's immutable OIDC subject format since its
+# transfer to the uptime-flow organization, so its subjects carry both IDs:
+# "repo:uptime-flow@371346451/uptimeflow@1270417189:…". The defaults are this
+# repository's; a fork or a renamed copy sets all four values, or nulls both
+# IDs for a repository that still has name-based subjects.
+variable "github_owner_id" {
+  description = "Numeric GitHub ID of github_owner (OIDC trust). Set together with github_repo_id; both null selects the name-based subject. See modules/github_oidc."
+  type        = string
+  default     = "371346451"
+}
+
+variable "github_repo_id" {
+  description = "Numeric GitHub ID of the repository (OIDC trust). Set together with github_owner_id. See modules/github_oidc."
+  type        = string
+  default     = "1270417189"
 }
 
 variable "github_deploy_environment" {
@@ -448,7 +465,7 @@ variable "github_deploy_environment" {
 }
 
 variable "github_additional_trusted_subjects" {
-  description = "Further exact OIDC subjects that may assume the deploy role, next to the one built from github_owner, github_repo and the branch or environment. Only while a repository transfer or rename makes GitHub issue the same runs a different subject; empty otherwise. See modules/github_oidc."
+  description = "Further exact OIDC subjects that may assume the deploy role, next to the one built from github_owner, github_repo, their IDs and the branch or environment. Only while a repository transfer or rename makes GitHub issue the same runs a different subject; empty otherwise. See modules/github_oidc."
   type        = list(string)
   default     = []
   nullable    = false

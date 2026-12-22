@@ -13,6 +13,33 @@ variable "github_repo" {
   type        = string
 }
 
+variable "github_owner_id" {
+  description = "Numeric ID of github_owner (`gh api users/<owner> --jq .id`). Set it together with github_repo_id for a repository on GitHub's immutable OIDC subject format, \"repo:<owner>@<owner id>/<repo>@<repo id>:…\", which every repository created, renamed or transferred after GitHub introduced the format uses. Null (the default), with github_repo_id null, keeps the name-based \"repo:<owner>/<repo>:…\"."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_owner_id == null || can(regex("^[1-9][0-9]*$", var.github_owner_id))
+    error_message = "github_owner_id must be null or the owner's numeric GitHub ID, digits only."
+  }
+
+  validation {
+    condition     = (var.github_owner_id == null) == (var.github_repo_id == null)
+    error_message = "Set github_owner_id and github_repo_id together, or neither: the immutable subject carries both IDs and the name-based one carries none."
+  }
+}
+
+variable "github_repo_id" {
+  description = "Numeric ID of the repository (`gh api repos/<owner>/<repo> --jq .id`). Set together with github_owner_id; see there."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_repo_id == null || can(regex("^[1-9][0-9]*$", var.github_repo_id))
+    error_message = "github_repo_id must be null or the repository's numeric GitHub ID, digits only."
+  }
+}
+
 variable "permissions_boundary_arn" {
   description = "ARN of the IAM policy set as the permissions boundary on every role this module creates."
   type        = string
@@ -30,7 +57,7 @@ variable "deploy_branch" {
 }
 
 variable "deploy_environment" {
-  description = "GitHub Actions environment whose jobs may assume the deploy role, e.g. \"production\". When set, the role trusts only the subject repo:<owner>/<repo>:environment:<name>, and deploy_branch is not used: the environment's deployment branch policy and required reviewers decide which runs can deploy. Null (the default) keeps the push-to-deploy_branch subject."
+  description = "GitHub Actions environment whose jobs may assume the deploy role, e.g. \"production\". When set, the role trusts only the subject repo:<repository>:environment:<name>, and deploy_branch is not used: the environment's deployment branch policy and required reviewers decide which runs can deploy. Null (the default) keeps the push-to-deploy_branch subject."
   type        = string
   default     = null
 
@@ -41,7 +68,7 @@ variable "deploy_environment" {
 }
 
 variable "additional_trusted_subjects" {
-  description = "Further exact OIDC subjects that may assume the deploy role, next to the one built from github_owner, github_repo and deploy_branch or deploy_environment. Only for a change that makes GitHub issue the same runs a different subject, such as transferring or renaming the repository: list the other subject for as long as both can occur, then remove it. Each entry is matched exactly and must be for the same branch or environment as the primary subject, under the repository's other identity: \"repo:<owner>/<repo>:…\" or the immutable \"repo:<owner>@<owner id>/<repo>@<repo id>:…\"."
+  description = "Further exact OIDC subjects that may assume the deploy role, next to the one built from github_owner, github_repo, their IDs when set, and deploy_branch or deploy_environment. Only for a change that makes GitHub issue the same runs a different subject, such as transferring or renaming the repository: list the other subject for as long as both can occur, then remove it. Each entry is matched exactly and must be for the same branch or environment as the primary subject, under the repository's other identity: \"repo:<owner>/<repo>:…\" or the immutable \"repo:<owner>@<owner id>/<repo>@<repo id>:…\"."
   type        = list(string)
   default     = []
   nullable    = false

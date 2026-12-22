@@ -25,8 +25,12 @@ acm_certificate_arn = ""
 # elsewhere (e.g. Cloudflare) using the module outputs.
 route53_zone_id = ""
 
-# GitHub repo allowed to assume the OIDC deploy role.
-github_owner = "Anurag11209"
-github_repo  = "uptimeflow"
+# GitHub repo allowed to assume the OIDC deploy role, with its numeric IDs
+# (`gh api repos/<owner>/<repo> --jq '.owner.id, .id'`). A repository that
+# still has name-based OIDC subjects sets both IDs to null.
+github_owner    = "uptime-flow"
+github_owner_id = "371346451"
+github_repo     = "uptimeflow"
+github_repo_id  = "1270417189"
 
 alarm_email = "ops@uptimeflow.in"

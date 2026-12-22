@@ -196,7 +196,9 @@ module "github_oidc" {
   name_prefix              = local.name_prefix
   permissions_boundary_arn = var.iam_permissions_boundary_arn
   github_owner             = var.github_owner
+  github_owner_id          = var.github_owner_id
   github_repo              = var.github_repo
+  github_repo_id           = var.github_repo_id
   deploy_environment       = var.github_deploy_environment
   ecr_repository_arns      = values(module.ecr.repository_arns)
   ecs_cluster_arn          = module.ecs.cluster_arn
